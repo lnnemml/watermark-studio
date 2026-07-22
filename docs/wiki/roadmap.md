@@ -1,0 +1,29 @@
+# Roadmap
+
+15 atomic steps. One step = one focused commit. Statuses: `[ ]` todo · `[~]` in progress · `[x]` done.
+Detailed rationale for each step: `raw/research/initial-plan.md` §8.
+
+## Stage A — Skeleton
+- [ ] **A1. Project scaffold** — app.py with empty MainWindow, requirements.txt, config.py with defaults (paths, VRAM presets), package structure wired.
+- [ ] **A2. DropZone + MediaProbe** — drag&drop and file dialog (mp4/mov/webm/png/jpg/webp), probe type/resolution/fps/duration, show metadata.
+- [ ] **A3. PreviewCanvas** — display image or mean-frame of video (port `compute_mean_frame` from prototype), zoom/pan.
+- [ ] **A4. MaskCanvas** — brush/eraser over preview, size control, undo/redo (numpy snapshots per stroke).
+
+## Stage B — Pipeline
+- [ ] **B5. Port core functions** — crop_planner, compositor (feathered masked blend) from `raw/prototypes/propainter_clean.py` into `core/`, standalone tests.
+- [ ] **B6. ProPainterEngine** — subprocess wrapper, stdout progress parsing, cancel, VRAM presets, free-VRAM preflight check.
+- [ ] **B7. JobRunner** — QThread worker with progress/log/finished/error signals, wired to UI progress bar + Cancel.
+- [ ] **B8. End-to-end happy path** — drop video → mask → Process → clean file in output folder. **Milestone: daily-usable tool.**
+
+## Stage C — Photos
+- [ ] **C9. OpenCVEngine** — instant CPU inpainting for stills (fallback path).
+- [ ] **C10. LamaEngine** — LaMa via iopaint, engine auto-selection by media type, graceful degradation if iopaint absent.
+
+## Stage D — Production features
+- [ ] **D11. Mask presets** — save/load/apply masks keyed to resolution ("Gemini sparkle 1080×1920"). One-click repeat workflow.
+- [ ] **D12. Batch queue** — enqueue N files with a preset, sequential processing, per-item status.
+- [ ] **D13. Before/after + timeline** — split-slider comparison of result; scrub source video to verify mask against motion.
+- [ ] **D14. Polish** — hotkeys everywhere, recent files, output name templates.
+
+## Stage E — Distribution
+- [ ] **E15. Packaging** — PyInstaller build, .desktop entry for Linux Mint, install README (incl. ProPainter setup).

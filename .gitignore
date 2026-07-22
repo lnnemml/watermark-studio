@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+build/
+*.spec
+.pytest_cache/
+.idea/
+.vscode/
+# runtime
+*.log
+tmp/
+tests/fixtures/*.mp4
+tests/fixtures/*.mov
