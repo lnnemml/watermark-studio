@@ -4,7 +4,7 @@
 Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 
 ## Stage A — Skeleton
-- [ ] **A1. Project scaffold** — app.py with empty MainWindow, requirements.txt, config.py with defaults (paths, VRAM presets), package structure wired.
+- [x] **A1. Project scaffold** — app.py with empty MainWindow, requirements.txt, config.py with defaults (paths, VRAM presets), package structure wired.
 - [ ] **A2. DropZone + MediaProbe** — drag&drop and file dialog (mp4/mov/webm/png/jpg/webp), probe type/resolution/fps/duration, show metadata.
 - [ ] **A3. PreviewCanvas** — display image or mean-frame of video (port `compute_mean_frame` from prototype), zoom/pan.
 - [ ] **A4. MaskCanvas** — brush/eraser over preview, size control, undo/redo (numpy snapshots per stroke).
