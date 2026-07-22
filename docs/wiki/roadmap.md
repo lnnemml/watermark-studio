@@ -7,7 +7,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 - [x] **A1. Project scaffold** — app.py with empty MainWindow, requirements.txt, config.py with defaults (paths, VRAM presets), package structure wired.
 - [x] **A2. DropZone + MediaProbe** — drag&drop and file dialog (mp4/mov/webm/png/jpg/webp), probe type/resolution/fps/duration, show metadata.
 - [x] **A3. PreviewCanvas** — display image or mean-frame of video (port `compute_mean_frame` from prototype), zoom/pan.
-- [ ] **A4. MaskCanvas** — brush/eraser over preview, size control, undo/redo (numpy snapshots per stroke).
+- [x] **A4. MaskCanvas** — brush/eraser over preview, size control, undo/redo (numpy snapshots per stroke).
 
 ## Stage B — Pipeline
 - [ ] **B5. Port core functions** — crop_planner, compositor (feathered masked blend) from `raw/prototypes/propainter_clean.py` into `core/`, standalone tests.

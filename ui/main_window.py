@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QMainWindow, QMessageBox, QStackedWidget
 from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
 from ui.drop_zone import DropZone
-from ui.preview_canvas import PreviewCanvas
+from ui.mask_canvas import MaskCanvas
 
 _PAGE_DROP = 0
 _PAGE_PREVIEW = 1
@@ -30,14 +30,17 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Watermark Studio")
         self.setMinimumSize(900, 600)
 
+        self._current_info: MediaInfo | None = None
+
         self._drop_zone = DropZone()
         self._drop_zone.file_dropped.connect(self._on_file_dropped)
 
-        self._preview_canvas = PreviewCanvas()
+        self._mask_canvas = MaskCanvas()
+        self._mask_canvas.brush_size_changed.connect(self._on_brush_size_changed)
 
         self._stack = QStackedWidget()
         self._stack.addWidget(self._drop_zone)  # index 0
-        self._stack.addWidget(self._preview_canvas)  # index 1
+        self._stack.addWidget(self._mask_canvas)  # index 1
         self.setCentralWidget(self._stack)
 
         self.statusBar().showMessage("Drop a video or photo to begin.")
@@ -59,9 +62,24 @@ class MainWindow(QMainWindow):
         finally:
             QGuiApplication.restoreOverrideCursor()
 
-        self._preview_canvas.set_image(image)
+        self._current_info = info
+        self._mask_canvas.set_media(image)
         self._stack.setCurrentIndex(_PAGE_PREVIEW)
-        self.statusBar().showMessage(_format_media_info(info))
+        self._update_status()
+
+    def _on_brush_size_changed(self, size: int) -> None:
+        self._update_status()
+
+    def _update_status(self) -> None:
+        """Show the media summary plus the brush hint in the status bar."""
+        if self._current_info is None:
+            self.statusBar().showMessage("Drop a video or photo to begin.")
+            return
+        summary = _format_media_info(self._current_info)
+        brush = self._mask_canvas.brush_radius
+        self.statusBar().showMessage(
+            f"{summary} | Brush: {brush}px  LMB=paint RMB=erase"
+        )
 
     @staticmethod
     def _build_preview(info: MediaInfo):
