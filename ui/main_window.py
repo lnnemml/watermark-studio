@@ -1,21 +1,29 @@
 """Main application window for Watermark Studio.
 
-This is the only Qt-importing layer per project convention. At step A2 the
-window hosts a :class:`~ui.drop_zone.DropZone` as its central widget and shows
-probed metadata in the status bar. A3 will replace the central layout with the
-preview/mask canvas.
+This is the only Qt-importing layer per project convention. As of step A3 the
+central widget is a QStackedWidget with two pages: the DropZone (shown when no
+media is loaded) and the PreviewCanvas (shown once a file is dropped and its
+preview — the image itself, or a video's mean frame — has been computed).
 """
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QMainWindow, QMessageBox
+import cv2
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QMainWindow, QMessageBox, QStackedWidget
 
+from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
 from ui.drop_zone import DropZone
+from ui.preview_canvas import PreviewCanvas
+
+_PAGE_DROP = 0
+_PAGE_PREVIEW = 1
 
 
 class MainWindow(QMainWindow):
-    """Top-level window: drop target plus a status-bar metadata readout."""
+    """Top-level window: drop target → preview canvas, with a status readout."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -24,18 +32,52 @@ class MainWindow(QMainWindow):
 
         self._drop_zone = DropZone()
         self._drop_zone.file_dropped.connect(self._on_file_dropped)
-        self.setCentralWidget(self._drop_zone)
+
+        self._preview_canvas = PreviewCanvas()
+
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self._drop_zone)  # index 0
+        self._stack.addWidget(self._preview_canvas)  # index 1
+        self.setCentralWidget(self._stack)
 
         self.statusBar().showMessage("Drop a video or photo to begin.")
 
     def _on_file_dropped(self, path: str) -> None:
-        """Probe the dropped file and show its metadata, or warn on failure."""
+        """Probe the file, build its preview, and show the canvas."""
         try:
             info = probe(path)
         except ValueError as err:
             QMessageBox.warning(self, "Cannot open file", str(err))
             return
+
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            image = self._build_preview(info)
+        except ValueError as err:
+            QMessageBox.warning(self, "Cannot open file", str(err))
+            return
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+
+        self._preview_canvas.set_image(image)
+        self._stack.setCurrentIndex(_PAGE_PREVIEW)
         self.statusBar().showMessage(_format_media_info(info))
+
+    @staticmethod
+    def _build_preview(info: MediaInfo):
+        """Return the BGR image to preview for ``info`` (photo or mean frame).
+
+        :raises ValueError: if the media cannot be read.
+        """
+        if info.media_type == "photo":
+            image = cv2.imread(info.path)
+            if image is None:
+                raise ValueError(
+                    f"Cannot read '{info.path}' — the file is missing or "
+                    "corrupt."
+                )
+            return image
+        return compute_mean_frame(info.path)
 
 
 def _format_media_info(info: MediaInfo) -> str:
