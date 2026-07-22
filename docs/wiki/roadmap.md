@@ -27,3 +27,6 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 
 ## Stage E — Distribution
 - [ ] **E15. Packaging** — PyInstaller build, .desktop entry for Linux Mint, install README (incl. ProPainter setup).
+
+## Future ideas (post-E)
+- **Timeline-based multi-mask editing** — different masks for different time ranges within a video. Currently the app applies one mask to the entire video; this would allow marking different zones at different timestamps (e.g. a watermark moves, or different objects need removal at different points). Requires a timeline UI with segment markers, per-segment mask storage, and segmented ProPainter invocations. Builds on D13's timeline scrubbing.

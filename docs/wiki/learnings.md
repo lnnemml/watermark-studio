@@ -40,3 +40,6 @@ Circle-per-event leaves gaps; draw thick line segments between consecutive point
 
 **L11. Keyboard layout breaks single-key bindings.**
 `-` may not arrive under UA layout. Rule: every hotkey has an alternative (`-`/`[`), and mouse-reachable UI for everything.
+
+**L12. Navigate-first tool modes beat LMB/RMB split.**
+The CLI prototype used LMB=paint, RMB=erase because OpenCV callbacks offered no other option. In the desktop app this led to accidental painting when the user just wanted to move around. Tool modes (Navigate as default, explicit Paint/Erase activation) match user expectations from Photoshop/GIMP and prevent unwanted strokes.

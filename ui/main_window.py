@@ -1,29 +1,38 @@
 """Main application window for Watermark Studio.
 
-This is the only Qt-importing layer per project convention. As of step A3 the
-central widget is a QStackedWidget with two pages: the DropZone (shown when no
-media is loaded) and the PreviewCanvas (shown once a file is dropped and its
-preview — the image itself, or a video's mean frame — has been computed).
+This is the only Qt-importing layer per project convention. The central widget
+is a QStackedWidget with two pages: the DropZone (shown when no media is loaded)
+and the MaskCanvas (shown once a file is dropped).
+
+A canvas toolbar sits above the stack with the tool-mode buttons
+(Navigate / Paint / Erase, L12) and a Mean Frame toggle. Video preview defaults
+to the first frame — clear and orienting — with the mean frame available on
+demand (computed lazily, cached) for checking watermark alignment.
 """
 
 from __future__ import annotations
 
 import cv2
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QStackedWidget
 
 from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
 from ui.drop_zone import DropZone
-from ui.mask_canvas import MaskCanvas
+from ui.mask_canvas import (
+    TOOL_ERASE,
+    TOOL_NAVIGATE,
+    TOOL_PAINT,
+    MaskCanvas,
+)
 
 _PAGE_DROP = 0
 _PAGE_PREVIEW = 1
 
 
 class MainWindow(QMainWindow):
-    """Top-level window: drop target → preview canvas, with a status readout."""
+    """Top-level window: drop target → mask canvas, with a status readout."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -31,12 +40,17 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(900, 600)
 
         self._current_info: MediaInfo | None = None
+        self._first_frame = None  # base preview image (photo, or video frame 0)
+        self._mean_frame = None  # lazy per-video cache for the mean-frame toggle
 
         self._drop_zone = DropZone()
         self._drop_zone.file_dropped.connect(self._on_file_dropped)
 
         self._mask_canvas = MaskCanvas()
         self._mask_canvas.brush_size_changed.connect(self._on_brush_size_changed)
+        self._mask_canvas.tool_changed.connect(self._on_tool_changed)
+
+        self._build_toolbar()
 
         self._stack = QStackedWidget()
         self._stack.addWidget(self._drop_zone)  # index 0
@@ -45,8 +59,55 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Drop a video or photo to begin.")
 
+    # --- Toolbar ---------------------------------------------------------
+
+    def _build_toolbar(self) -> None:
+        """One canvas-control strip: tool modes + the mean-frame toggle."""
+        toolbar = self.addToolBar("Canvas")
+        toolbar.setMovable(False)
+        self._toolbar = toolbar
+
+        # Mutually-exclusive tool modes (L12). Shortcuts mirror Photoshop.
+        self._tool_group = QActionGroup(self)
+        self._tool_group.setExclusive(True)
+        self._navigate_action = self._add_tool_action("Navigate", "V", TOOL_NAVIGATE)
+        self._paint_action = self._add_tool_action("Paint", "B", TOOL_PAINT)
+        self._erase_action = self._add_tool_action("Erase", "E", TOOL_ERASE)
+        self._navigate_action.setChecked(True)
+
+        toolbar.addSeparator()
+
+        self._mean_frame_action = QAction("Mean Frame", self)
+        self._mean_frame_action.setCheckable(True)
+        self._mean_frame_action.setShortcut("M")
+        self._mean_frame_action.setToolTip(
+            "Show the averaged frame to check watermark alignment (video only)"
+        )
+        self._mean_frame_action.toggled.connect(self._on_mean_frame_toggled)
+        toolbar.addAction(self._mean_frame_action)
+
+        toolbar.setEnabled(False)  # nothing to control until a file loads
+
+    def _add_tool_action(self, label: str, shortcut: str, mode: str) -> QAction:
+        action = QAction(label, self)
+        action.setCheckable(True)
+        action.setShortcut(shortcut)
+        action.triggered.connect(lambda _checked, m=mode: self._mask_canvas.set_tool(m))
+        self._tool_group.addAction(action)
+        self._toolbar.addAction(action)
+        return action
+
+    def _tool_action(self, mode: str) -> QAction:
+        return {
+            TOOL_NAVIGATE: self._navigate_action,
+            TOOL_PAINT: self._paint_action,
+            TOOL_ERASE: self._erase_action,
+        }[mode]
+
+    # --- File handling ---------------------------------------------------
+
     def _on_file_dropped(self, path: str) -> None:
-        """Probe the file, build its preview, and show the canvas."""
+        """Probe the file, build its first-frame preview, and show the canvas."""
         try:
             info = probe(path)
         except ValueError as err:
@@ -63,27 +124,72 @@ class MainWindow(QMainWindow):
             QGuiApplication.restoreOverrideCursor()
 
         self._current_info = info
-        self._mask_canvas.set_media(image)
+        self._first_frame = image
+        self._mean_frame = None  # recomputed lazily for this file
+        is_video = info.media_type == "video"
+
+        # Reset the toggle without triggering a preview swap; photos have no
+        # mean frame, so disable it for them.
+        self._mean_frame_action.blockSignals(True)
+        self._mean_frame_action.setChecked(False)
+        self._mean_frame_action.blockSignals(False)
+        self._mean_frame_action.setEnabled(is_video)
+
+        self._mask_canvas.set_media(image)  # resets the tool to Navigate
+        self._toolbar.setEnabled(True)
         self._stack.setCurrentIndex(_PAGE_PREVIEW)
+        self._update_status()
+
+    def _on_mean_frame_toggled(self, checked: bool) -> None:
+        """Swap the canvas background to the mean frame (or back), keeping the mask."""
+        if self._current_info is None:
+            return
+        if checked:
+            if self._mean_frame is None:
+                QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    self._mean_frame = compute_mean_frame(self._current_info.path)
+                except ValueError as err:
+                    self._mean_frame_action.setChecked(False)
+                    QMessageBox.warning(self, "Cannot build mean frame", str(err))
+                    return
+                finally:
+                    QGuiApplication.restoreOverrideCursor()
+            self._mask_canvas.set_preview(self._mean_frame)
+        elif self._first_frame is not None:
+            self._mask_canvas.set_preview(self._first_frame)
+
+    def _on_tool_changed(self, mode: str) -> None:
+        """Keep the toolbar in sync with keyboard-driven tool switches."""
+        action = self._tool_action(mode)
+        if not action.isChecked():
+            action.setChecked(True)
         self._update_status()
 
     def _on_brush_size_changed(self, size: int) -> None:
         self._update_status()
 
     def _update_status(self) -> None:
-        """Show the media summary plus the brush hint in the status bar."""
+        """Show the media summary plus the active tool (and brush, when painting)."""
         if self._current_info is None:
             self.statusBar().showMessage("Drop a video or photo to begin.")
             return
         summary = _format_media_info(self._current_info)
-        brush = self._mask_canvas.brush_radius
-        self.statusBar().showMessage(
-            f"{summary} | Brush: {brush}px  LMB=paint RMB=erase"
-        )
+        mode = self._mask_canvas.tool_mode
+        label = mode.capitalize()
+        if mode == TOOL_NAVIGATE:
+            self.statusBar().showMessage(f"{summary} | {label}")
+        else:
+            brush = self._mask_canvas.brush_radius
+            self.statusBar().showMessage(f"{summary} | {label} · Brush: {brush}px")
 
     @staticmethod
     def _build_preview(info: MediaInfo):
-        """Return the BGR image to preview for ``info`` (photo or mean frame).
+        """Return the BGR image to preview for ``info``.
+
+        Photos read directly; videos return their first frame — clear and
+        orienting, and far cheaper than the mean frame (which is computed lazily
+        only when the user toggles it).
 
         :raises ValueError: if the media cannot be read.
         """
@@ -95,7 +201,25 @@ class MainWindow(QMainWindow):
                     "corrupt."
                 )
             return image
-        return compute_mean_frame(info.path)
+        return _read_first_frame(info.path)
+
+
+def _read_first_frame(video_path: str):
+    """Return the first decodable BGR frame of ``video_path``.
+
+    :raises ValueError: if no frame can be read.
+    """
+    cap = cv2.VideoCapture(video_path)
+    try:
+        ret, frame = cap.read()
+    finally:
+        cap.release()
+    if not ret or frame is None:
+        raise ValueError(
+            f"Cannot read frames from '{video_path}' — the video may be "
+            "corrupt or use an unsupported codec."
+        )
+    return frame
 
 
 def _format_media_info(info: MediaInfo) -> str:
