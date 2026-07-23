@@ -12,6 +12,9 @@ demand (computed lazily, cached) for checking watermark alignment.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import cv2
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
@@ -25,6 +28,9 @@ from PySide6.QtWidgets import (
     QStackedWidget,
 )
 
+import config
+from core.engines.propainter import ProPainterEngine, check_installation, check_vram
+from core.job_runner import check_ffmpeg
 from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
 from ui.drop_zone import DropZone
@@ -128,6 +134,17 @@ class MainWindow(QMainWindow):
         self._mean_frame_action.toggled.connect(self._on_mean_frame_toggled)
         toolbar.addAction(self._mean_frame_action)
 
+        toolbar.addSeparator()
+
+        self._process_action = QAction("Process", self)
+        self._process_action.setShortcut("Ctrl+Return")
+        self._process_action.setToolTip(
+            "Remove the masked area from the video (Ctrl+Enter)"
+        )
+        self._process_action.triggered.connect(self._on_process)
+        self._process_action.setEnabled(False)  # needs media + mask
+        toolbar.addAction(self._process_action)
+
         toolbar.setEnabled(False)  # nothing to control until a file loads
 
     def _add_tool_action(self, label: str, shortcut: str, mode: str) -> QAction:
@@ -179,6 +196,7 @@ class MainWindow(QMainWindow):
 
         self._mask_canvas.set_media(image)  # resets the tool to Navigate
         self._toolbar.setEnabled(True)
+        self._process_action.setEnabled(True)
         self._stack.setCurrentIndex(_PAGE_PREVIEW)
         self._update_status()
 
@@ -213,6 +231,108 @@ class MainWindow(QMainWindow):
 
     # --- Job worker wiring -----------------------------------------------
 
+    def _on_process(self) -> None:
+        """Validate prerequisites, build the output path, and start the pipeline."""
+        # 1. Media must be loaded.
+        if self._current_info is None:
+            return
+
+        # 2. Video only — photos are Stage C.
+        if self._current_info.media_type != "video":
+            QMessageBox.information(
+                self,
+                "Not yet supported",
+                "Photo processing is coming in a future update. "
+                "For now, only video files can be processed.",
+            )
+            return
+
+        # 3. Mask must not be empty.
+        mask = self._mask_canvas.get_mask()
+        if mask is None or not mask.any():
+            QMessageBox.warning(
+                self,
+                "Empty mask",
+                "Paint the area you want to remove before processing. "
+                "Use the Paint tool (B) and brush over the watermark.",
+            )
+            return
+
+        # 4. ffmpeg must be available.
+        if not check_ffmpeg():
+            QMessageBox.critical(
+                self,
+                "ffmpeg not found",
+                "ffmpeg is required for video processing but was not found on "
+                "PATH. Install it with: sudo apt install ffmpeg",
+            )
+            return
+
+        # 5. ProPainter must be installed. Settings are read now (not at init)
+        # so path/preset changes take effect without a restart.
+        settings = config.load()
+        propainter_path = str(Path(settings["propainter_path"]).expanduser())
+        if not check_installation(propainter_path):
+            QMessageBox.critical(
+                self,
+                "ProPainter not found",
+                f"ProPainter was not found at:\n{propainter_path}\n\n"
+                "Clone it with:\n"
+                "git clone https://github.com/sczhou/ProPainter.git\n\n"
+                "Then update the path in Settings if needed.",
+            )
+            return
+
+        # 6. VRAM preflight — a non-blocking warning (L6); the user decides.
+        free_vram = check_vram()
+        if free_vram is not None and free_vram < 2560:
+            answer = QMessageBox.warning(
+                self,
+                "Low VRAM",
+                f"Only {free_vram} MiB of GPU memory is free "
+                f"(recommended: 2560+ MiB).\n\n"
+                "Close your browser and other GPU-heavy apps to free VRAM, "
+                "or switch to the 'CPU only' preset in Settings.\n\n"
+                "Continue anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        # 7. Build the output path; never overwrite (numeric suffix on collision).
+        output_dir = Path(settings["output_dir"]).expanduser()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        input_stem = Path(self._current_info.path).stem
+        output_path = str(output_dir / f"{input_stem}_clean.mp4")
+        if os.path.exists(output_path):
+            n = 2
+            while True:
+                candidate = str(output_dir / f"{input_stem}_clean_{n}.mp4")
+                if not os.path.exists(candidate):
+                    output_path = candidate
+                    break
+                n += 1
+
+        # 8. Resolve the VRAM preset and feather from settings.
+        preset_key = settings.get("vram_preset", "4gb_safe")
+        vram_preset = config.VRAM_PRESETS.get(
+            preset_key, config.VRAM_PRESETS["4gb_safe"]
+        )
+        feather_px = settings.get("feather_px", 12)
+
+        # 9. Create the engine + worker and start.
+        worker = JobWorker(
+            input_path=self._current_info.path,
+            mask=mask,
+            output_path=output_path,
+            engine=ProPainterEngine(),
+            propainter_path=propainter_path,
+            vram_preset=vram_preset,
+            feather_px=feather_px,
+        )
+        self._start_worker(worker)
+
     def _start_worker(self, worker: JobWorker) -> None:
         """Connect a configured worker's signals and start it (called by B8)."""
         self._worker = worker
@@ -234,7 +354,11 @@ class MainWindow(QMainWindow):
 
     def _on_finished_ok(self, output_path: str) -> None:
         self._set_processing(False)
-        self.statusBar().showMessage(f"Saved: {output_path}", 10000)
+        QMessageBox.information(
+            self,
+            "Processing complete",
+            f"Clean video saved to:\n{output_path}",
+        )
 
     def _on_finished_error(self, message: str) -> None:
         self._set_processing(False)
@@ -256,6 +380,7 @@ class MainWindow(QMainWindow):
             self._cancel_btn.show()
             self._log_dock.show()
             self._log_text.clear()
+            self._process_action.setEnabled(False)
             self._toolbar.setEnabled(False)  # no painting during processing
             self._stack.setEnabled(False)  # no drop/canvas interaction
         else:
@@ -263,6 +388,7 @@ class MainWindow(QMainWindow):
             self._cancel_btn.hide()
             self._toolbar.setEnabled(True)
             self._stack.setEnabled(True)
+            self._process_action.setEnabled(self._current_info is not None)
             self._worker = None
 
     def _update_status(self) -> None:
