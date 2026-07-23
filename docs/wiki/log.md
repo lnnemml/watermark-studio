@@ -60,3 +60,15 @@ Fixed by adding max_crop as a floor: `max(bbox, max_crop)`. (2) Engine passed
 `--mask propainter_mask/` (directory) instead of `--mask mask.png` (file) —
 already fixed in the prior commit; L14 amended to cover both. New test
 test_small_mask_gets_max_crop guards the crop floor.
+
+## [2026-07-23] note | B8 manual test passed
+Full happy-path verified on the target machine (Linux Mint, RTX 3050 4GB,
+ProPainter in ~/Documents/ProPainter, torch in ~/watermark-env). Drop video →
+paint mask → Process → ProPainter runs ~23s on 240 frames (GPU active, progress
+bar fills) → clean output in ~/Videos/watermark-studio/{stem}_clean.mp4 →
+watermark removed, surrounding video untouched. Three fix commits were required
+before the happy path worked: (1) fix(B6) interpreter resolution — app venv ≠
+ProPainter venv (L13), (2) fix(B6) mask as file not directory (L14),
+(3) fix(B5,B6) crop floor — max_crop as minimum viable crop size (L14).
+Known limitation: after processing, the user must restart the app to process
+another file (no re-drop or File→Open yet; planned for D14 Polish).

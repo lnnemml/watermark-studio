@@ -14,6 +14,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 - [x] **B6. ProPainterEngine** — subprocess wrapper, stdout progress parsing, cancel, VRAM presets, free-VRAM preflight check.
 - [x] **B7. JobRunner** — QThread worker with progress/log/finished/error signals, wired to UI progress bar + Cancel.
 - [x] **B8. End-to-end happy path** — drop video → mask → Process → clean file in output folder. **Milestone: daily-usable tool.**
+  *Known limitation: single-file-per-session (restart to process another). Addressed in D14.*
 
 ## Stage C — Photos
 - [ ] **C9. OpenCVEngine** — instant CPU inpainting for stills (fallback path).
