@@ -45,6 +45,7 @@ def run_video_pipeline(
     propainter_path: str,
     vram_preset: dict[str, Any],
     feather_px: int = 12,
+    propainter_python: str = "",
     progress_cb: Callable[[float], None] | None = None,
     log_cb: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -60,6 +61,8 @@ def run_video_pipeline(
         vram_preset: One entry from ``config.VRAM_PRESETS`` (max_crop,
             subvideo_length, fp16, neighbor_length, ref_stride).
         feather_px: Feather radius for the masked composite.
+        propainter_python: Explicit ProPainter interpreter; empty auto-detects
+            its venv (see ProPainterEngine.resolve_python, learnings.md L13).
         progress_cb: Called with overall progress in [0.0, 1.0].
         log_cb: Called with human-readable stage messages.
         cancel_event: When set, the pipeline aborts and raises CancelledError.
@@ -95,6 +98,7 @@ def run_video_pipeline(
         _log(log_cb, f"Running {engine.name}...")
         engine_options = {
             "propainter_path": propainter_path,
+            "propainter_python": propainter_python,
             "work_dir": work_dir,
             "subvideo_length": vram_preset["subvideo_length"],
             "fp16": vram_preset["fp16"],

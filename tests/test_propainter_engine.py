@@ -15,6 +15,7 @@ from core.engines.propainter import (
     ProPainterEngine,
     check_installation,
     check_vram,
+    resolve_python,
 )
 
 
@@ -28,6 +29,7 @@ def _make_install(tmp_path):
 def _make_options(propainter_path, work_dir, *, fp16=True):
     return {
         "propainter_path": propainter_path,
+        "propainter_python": "",
         "work_dir": str(work_dir),
         "subvideo_length": 30,
         "fp16": fp16,
@@ -176,3 +178,65 @@ def test_check_installation(tmp_path):
     install = _make_install(tmp_path)
     assert check_installation(install) is True
     assert check_installation("/nonexistent") is False
+
+
+def test_resolve_python_auto_detect(tmp_path):
+    pp = tmp_path / "ProPainter"
+    pp.mkdir()
+    venv_python = pp / "venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text("#!/usr/bin/env python\n")
+    venv_python.chmod(0o755)
+
+    # Auto-detect finds the venv.
+    result = resolve_python(str(pp))
+    assert result == str(venv_python)
+
+    # .venv variant.
+    pp2 = tmp_path / "ProPainter2"
+    pp2.mkdir()
+    dot_venv_python = pp2 / ".venv" / "bin" / "python"
+    dot_venv_python.parent.mkdir(parents=True)
+    dot_venv_python.write_text("#!/usr/bin/env python\n")
+    dot_venv_python.chmod(0o755)
+
+    result2 = resolve_python(str(pp2))
+    assert result2 == str(dot_venv_python)
+
+
+def test_resolve_python_explicit_override(tmp_path):
+    custom = tmp_path / "custom_python"
+    custom.write_text("#!/usr/bin/env python\n")
+
+    result = resolve_python(str(tmp_path), str(custom))
+    assert result == str(custom)
+
+
+def test_resolve_python_fallback(tmp_path):
+    # No venv, no explicit config → falls back to sys.executable.
+    result = resolve_python(str(tmp_path))
+    assert result == sys.executable
+
+
+def test_process_uses_resolved_python(tmp_path):
+    install = tmp_path / "propainter"
+    install.mkdir()
+    (install / "inference_propainter.py").write_text("# fake\n")
+    venv_python = install / "venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text("#!/usr/bin/env python\n")
+    venv_python.chmod(0o755)
+
+    work_dir = tmp_path / "work"
+    results = work_dir / "propainter_results"
+    results.mkdir(parents=True)
+    (results / "inpainted_video.mp4").write_bytes(b"")
+
+    proc = _mock_proc(["Processing 3/3\n"], returncode=0)
+    with patch("subprocess.Popen", return_value=proc) as popen:
+        options = _make_options(str(install), work_dir)
+        ProPainterEngine().process("video.mp4", _mask(), options)
+
+    cmd = popen.call_args.args[0]
+    assert cmd[0] == str(venv_python)
+    assert cmd[0] != sys.executable

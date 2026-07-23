@@ -34,3 +34,11 @@ Added `core/job_runner.py` (Qt-free pipeline orchestrator: compute crop → ffmp
 
 ## [2026-07-23] step | B8 end-to-end happy path
 Wired the Process trigger in `ui/main_window.py`: toolbar action (Ctrl+Enter), pre-flight validation chain (video-only guard, empty mask, ffmpeg on PATH, ProPainter installation, VRAM <2560 MiB warning), output path construction ({stem}_clean.mp4 in output_dir, numeric suffix on collision), ProPainterEngine + JobWorker creation from live settings, success dialog on completion. Stage B complete — the app is a daily-usable video watermark removal tool. Verified headlessly (offscreen Qt): Process action disabled at init, empty-mask/photo guards fire, processing-state toggle enables/disables the action, and a full happy-path run (external checks mocked) constructs a JobWorker with the correct settings and a clip_clean_2.mp4 collision suffix.
+
+## [2026-07-23] fix | fix(B6): resolve ProPainter interpreter
+Manual testing B8 hit ModuleNotFoundError for torch — sys.executable pointed
+at the app's venv (PySide6, no torch) instead of ProPainter's venv (torch, no
+PySide6). Added resolve_python() to core/engines/propainter.py: checks
+{propainter_path}/venv/bin/python and .venv variant, falls back to
+sys.executable, overridable via propainter_python setting. Threaded through
+job_runner → job_worker → main_window. L7 amended, L13 added.

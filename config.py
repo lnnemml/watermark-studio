@@ -18,6 +18,7 @@ CONFIG_FILE: Path = CONFIG_DIR / "settings.json"
 # file stays portable; expand with ``Path(...).expanduser()`` at use sites.
 DEFAULTS: dict[str, Any] = {
     "propainter_path": "~/Documents/ProPainter",
+    "propainter_python": "",  # empty = auto-detect from ProPainter venv
     "output_dir": "~/Videos/watermark-studio",
     "vram_preset": "4gb_safe",
     "feather_px": 12,

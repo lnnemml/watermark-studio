@@ -25,7 +25,7 @@ Semi-transparent glow extends beyond the visible glyph. A mask that hugs the spa
 RTX 3050 Laptop OOM'd at defaults. Working recipe: crop pipeline (never full-frame), fp16, subvideo_length 30, neighbor_length 8, ref_stride 15, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. Desktop+browser consumed ~400MB VRAM — preflight check and "close the browser" guidance are features.
 
 **L7. The venv/system-python split bites via subprocess.**
-ProPainter deps lived in the venv; the script was launched with system python3 → ModuleNotFoundError deep in the child process. Rule: launch children with `sys.executable`; surface interpreter path in error messages.
+ProPainter deps lived in the venv; the script was launched with system python3 → ModuleNotFoundError deep in the child process. Rule: launch children with `sys.executable` **unless** the child has its own environment (e.g. ProPainter's venv with torch) — in that case, resolve the child's interpreter via auto-detection or a config setting (see L13). Always surface the interpreter path in error messages.
 
 **L8. Ubuntu 24 pip is externally managed.**
 Either venv or `--break-system-packages`. The app must not assume global pip works.
@@ -43,3 +43,8 @@ Circle-per-event leaves gaps; draw thick line segments between consecutive point
 
 **L12. Navigate-first tool modes beat LMB/RMB split.**
 The CLI prototype used LMB=paint, RMB=erase because OpenCV callbacks offered no other option. In the desktop app this led to accidental painting when the user just wanted to move around. Tool modes (Navigate as default, explicit Paint/Erase activation) match user expectations from Photoshop/GIMP and prevent unwanted strokes.
+
+## GPU / environment (continued)
+
+**L13. App venv ≠ ProPainter venv.**
+The desktop app needs PySide6 + opencv; ProPainter needs torch + torchvision. These don't belong in the same venv (conflicting deps, heavy install). L7's `sys.executable` assumed a single environment. Rule: resolve ProPainter's interpreter separately — auto-detect `{propainter_path}/venv/bin/python`, fall back to `sys.executable`, allow explicit override in settings.

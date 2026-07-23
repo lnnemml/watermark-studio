@@ -72,9 +72,15 @@ class ProPainterEngine(BaseEngine):
         cv2.imwrite(os.path.join(mask_dir, "00000.png"), mask)
 
         # 3. Build the command (ported from prototype run_propainter).
+        # L13: ProPainter has its own venv (torch); resolve its interpreter
+        # rather than reusing the app's (L7's single-env assumption no longer
+        # holds — see learnings.md).
+        python = resolve_python(
+            propainter_path, options.get("propainter_python", "")
+        )
         mask_dilation = options.get("mask_dilation", _DEFAULT_MASK_DILATION)
         cmd = [
-            sys.executable,  # L7: always use the app's own interpreter
+            python,  # L13: ProPainter's own interpreter
             script_path,
             "--video", media_path,
             "--mask", mask_dir,
@@ -132,8 +138,8 @@ class ProPainterEngine(BaseEngine):
             if "ModuleNotFoundError" in stderr_text:
                 raise RuntimeError(
                     "ProPainter is missing a dependency — check that its "
-                    "requirements are installed in the same Python environment. "
-                    f"Interpreter: {sys.executable}"
+                    "requirements are installed in the ProPainter Python "
+                    f"environment. Interpreter used: {python}"
                 )
             source = stderr_text if stderr_text.strip() else "".join(stdout_lines)
             last_lines = "".join(source.splitlines(keepends=True)[-15:])
@@ -199,6 +205,45 @@ def check_vram() -> int | None:
         return None
 
 
+def resolve_python(propainter_path: str, configured_python: str = "") -> str:
+    """Resolve the Python interpreter to run ProPainter with.
+
+    The desktop app and ProPainter live in separate virtualenvs (the app needs
+    PySide6/opencv, ProPainter needs torch/torchvision — see learnings.md L13),
+    so we cannot assume ``sys.executable`` has ProPainter's dependencies.
+
+    Resolution order:
+
+    1. An explicit ``configured_python`` (from settings), if it exists on disk.
+       A stale/missing configured path is ignored rather than fatal — we fall
+       through to auto-detection.
+    2. Auto-detect a venv inside the ProPainter repo:
+       ``venv/bin/python``, ``.venv/bin/python``, then the ``python3`` variants.
+    3. Fall back to ``sys.executable`` (works if the user installed torch into
+       the app's own venv).
+
+    Never raises: returns a best-effort path. If the returned interpreter does
+    not actually exist, the failure surfaces clearly when Popen runs.
+    """
+    if configured_python:
+        expanded = os.path.expanduser(configured_python)
+        if os.path.isfile(expanded):
+            return expanded
+
+    base = os.path.expanduser(propainter_path)
+    for rel in (
+        "venv/bin/python",
+        ".venv/bin/python",
+        "venv/bin/python3",
+        ".venv/bin/python3",
+    ):
+        candidate = os.path.join(base, rel)
+        if os.path.isfile(candidate):
+            return candidate
+
+    return sys.executable
+
+
 def check_installation(propainter_path: str) -> bool:
     """Return True if ``inference_propainter.py`` exists at ``propainter_path``.
 
@@ -225,6 +270,11 @@ def _main() -> None:
         "--propainter", required=True, help="Path to the ProPainter repo."
     )
     parser.add_argument(
+        "--python",
+        default="",
+        help="Explicit ProPainter interpreter (default: auto-detect its venv).",
+    )
+    parser.add_argument(
         "--preset",
         default="4gb_safe",
         choices=list(config.VRAM_PRESETS),
@@ -235,6 +285,9 @@ def _main() -> None:
     free = check_vram()
     print(f"Free VRAM: {free} MiB" if free is not None else "nvidia-smi not available")
 
+    propainter_path = os.path.expanduser(args.propainter)
+    print(f"Interpreter: {resolve_python(propainter_path, args.python or '')}")
+
     mask = cv2.imread(args.mask_png, cv2.IMREAD_GRAYSCALE)
     if mask is None:
         parser.error(f"Cannot read mask image: {args.mask_png}")
@@ -242,7 +295,8 @@ def _main() -> None:
     preset = config.VRAM_PRESETS[args.preset]
     work_dir = tempfile.mkdtemp(prefix="propainter_smoke_")
     options = {
-        "propainter_path": os.path.expanduser(args.propainter),
+        "propainter_path": propainter_path,
+        "propainter_python": args.python or "",
         "work_dir": work_dir,
         "subvideo_length": preset["subvideo_length"],
         "fp16": preset["fp16"],

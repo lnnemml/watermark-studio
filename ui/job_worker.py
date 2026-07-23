@@ -36,6 +36,7 @@ class JobWorker(QThread):
         propainter_path: str,
         vram_preset: dict[str, Any],
         feather_px: int = 12,
+        propainter_python: str = "",
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -44,6 +45,7 @@ class JobWorker(QThread):
         self._output_path = output_path
         self._engine = engine
         self._propainter_path = propainter_path
+        self._propainter_python = propainter_python
         self._vram_preset = vram_preset
         self._feather_px = feather_px
         self._cancel_event = threading.Event()
@@ -58,6 +60,7 @@ class JobWorker(QThread):
                 self._propainter_path,
                 self._vram_preset,
                 self._feather_px,
+                self._propainter_python,
                 progress_cb=self.progress_updated.emit,
                 log_cb=self.log_message.emit,
                 cancel_event=self._cancel_event,

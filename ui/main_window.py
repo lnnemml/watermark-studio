@@ -272,6 +272,7 @@ class MainWindow(QMainWindow):
         # so path/preset changes take effect without a restart.
         settings = config.load()
         propainter_path = str(Path(settings["propainter_path"]).expanduser())
+        propainter_python = settings.get("propainter_python", "")
         if not check_installation(propainter_path):
             QMessageBox.critical(
                 self,
@@ -328,6 +329,7 @@ class MainWindow(QMainWindow):
             output_path=output_path,
             engine=ProPainterEngine(),
             propainter_path=propainter_path,
+            propainter_python=propainter_python,
             vram_preset=vram_preset,
             feather_px=feather_px,
         )
