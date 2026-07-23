@@ -65,6 +65,19 @@ def test_div16(fw, fh, y0, y1, x0, x1):
     assert ch % 16 == 0
 
 
+def test_small_mask_gets_max_crop():
+    """A small watermark on a large frame should produce a max_crop-sized box,
+    not a tight bbox-sized one — ProPainter needs surrounding context (L14)."""
+    mask = _mask(1080, 1920)
+    mask[500:520, 900:920] = 255  # 20×20 watermark
+    cx, cy, cw, ch = compute_crop_box(mask, 1920, 1080, max_crop=320)
+    assert cw == 320 and ch == 320
+    assert cw % 16 == 0
+    # Crop contains the mask.
+    assert cx <= 900 and cx + cw >= 920
+    assert cy <= 500 and cy + ch >= 520
+
+
 def test_max_crop_cap():
     mask = _mask(1000, 1000)
     mask[100:900, 100:900] = 255  # huge painted area

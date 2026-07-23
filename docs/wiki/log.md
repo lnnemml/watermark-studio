@@ -51,3 +51,12 @@ only to frame 0; remaining frames got no mask → black fill, near-instant
 completion. Fixed by writing the mask as `work_dir/mask.png` and passing the
 file path. Also restored the temp-dir cleanup line in job_runner.py (a debug
 print had replaced it). L14 added.
+
+## [2026-07-23] fix | fix(B5,B6): crop floor + mask as file
+Manual testing B8: ProPainter produced black fill instead of inpainting.
+Two causes: (1) crop_planner treated max_crop as a ceiling only — a 20×40px
+watermark bbox produced a 64×64 crop, giving ProPainter no surrounding context.
+Fixed by adding max_crop as a floor: `max(bbox, max_crop)`. (2) Engine passed
+`--mask propainter_mask/` (directory) instead of `--mask mask.png` (file) —
+already fixed in the prior commit; L14 amended to cover both. New test
+test_small_mask_gets_max_crop guards the crop floor.

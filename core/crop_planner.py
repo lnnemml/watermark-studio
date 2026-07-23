@@ -53,9 +53,12 @@ def compute_crop_box(
     center_x = x_min + bbox_w // 2
     center_y = y_min + bbox_h // 2
 
-    # Square side that covers the whole bbox. Round *up* to a multiple of 16 so
-    # the crop never clips the masked region (ProPainter requires a /16 side).
-    crop_size = max(bbox_w, bbox_h)
+    # Start from max_crop as the floor — ProPainter needs surrounding context
+    # to reconstruct the background (a tight bbox crop produces black fill).
+    # If the mask is larger than max_crop, expand to cover it; the cap below
+    # brings it back to max_crop for VRAM safety (L14). Round *up* to a
+    # multiple of 16 so the crop never clips the mask (ProPainter needs /16).
+    crop_size = max(bbox_w, bbox_h, max_crop)
     crop_size = ((crop_size + 15) // 16) * 16
 
     # Cap at the VRAM preset's budget (max_crop is itself a multiple of 16).
