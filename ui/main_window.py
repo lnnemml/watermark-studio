@@ -15,11 +15,20 @@ from __future__ import annotations
 import cv2
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QStackedWidget
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QStackedWidget,
+)
 
 from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
 from ui.drop_zone import DropZone
+from ui.job_worker import JobWorker
 from ui.mask_canvas import (
     TOOL_ERASE,
     TOOL_NAVIGATE,
@@ -57,7 +66,40 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._mask_canvas)  # index 1
         self.setCentralWidget(self._stack)
 
+        self._worker: JobWorker | None = None
+        self._build_job_ui()
+
         self.statusBar().showMessage("Drop a video or photo to begin.")
+
+    # --- Job progress UI -------------------------------------------------
+
+    def _build_job_ui(self) -> None:
+        """Progress bar + cancel button in the status bar, and a log dock.
+
+        All idle-hidden; :meth:`_set_processing` shows and hides them. The
+        Process button that starts a job arrives in B8 and calls
+        :meth:`_start_worker`.
+        """
+        self._progress_bar = QProgressBar()
+        self._progress_bar.setRange(0, 1000)  # 0.1% granularity
+        self._progress_bar.setTextVisible(True)
+        self._progress_bar.setFixedWidth(200)
+        self._progress_bar.hide()
+        self.statusBar().addPermanentWidget(self._progress_bar)
+
+        self._cancel_btn = QPushButton("Cancel")
+        self._cancel_btn.hide()
+        self._cancel_btn.clicked.connect(self._on_cancel_clicked)
+        self.statusBar().addPermanentWidget(self._cancel_btn)
+
+        self._log_text = QPlainTextEdit()
+        self._log_text.setReadOnly(True)
+        self._log_text.setMaximumBlockCount(500)  # prevent unbounded growth
+        log_dock = QDockWidget("Log", self)
+        log_dock.setWidget(self._log_text)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, log_dock)
+        log_dock.hide()
+        self._log_dock = log_dock
 
     # --- Toolbar ---------------------------------------------------------
 
@@ -168,6 +210,60 @@ class MainWindow(QMainWindow):
 
     def _on_brush_size_changed(self, size: int) -> None:
         self._update_status()
+
+    # --- Job worker wiring -----------------------------------------------
+
+    def _start_worker(self, worker: JobWorker) -> None:
+        """Connect a configured worker's signals and start it (called by B8)."""
+        self._worker = worker
+        worker.progress_updated.connect(self._on_progress)
+        worker.log_message.connect(self._on_log)
+        worker.finished_ok.connect(self._on_finished_ok)
+        worker.finished_error.connect(self._on_finished_error)
+        # QThread.finished fires on any exit (success/error/cancel) — safety net
+        # so the UI never gets stuck in the processing state.
+        worker.finished.connect(lambda: self._set_processing(False))
+        self._set_processing(True)
+        worker.start()
+
+    def _on_progress(self, value: float) -> None:
+        self._progress_bar.setValue(int(value * 1000))
+
+    def _on_log(self, message: str) -> None:
+        self._log_text.appendPlainText(message)
+
+    def _on_finished_ok(self, output_path: str) -> None:
+        self._set_processing(False)
+        self.statusBar().showMessage(f"Saved: {output_path}", 10000)
+
+    def _on_finished_error(self, message: str) -> None:
+        self._set_processing(False)
+        QMessageBox.critical(self, "Processing failed", message)
+
+    def _on_cancel_clicked(self) -> None:
+        if self._worker is not None:
+            self._worker.cancel()
+            self._cancel_btn.setEnabled(False)
+            self._cancel_btn.setText("Cancelling...")
+
+    def _set_processing(self, active: bool) -> None:
+        """Toggle the window between idle and processing states."""
+        if active:
+            self._progress_bar.setValue(0)
+            self._progress_bar.show()
+            self._cancel_btn.setText("Cancel")
+            self._cancel_btn.setEnabled(True)
+            self._cancel_btn.show()
+            self._log_dock.show()
+            self._log_text.clear()
+            self._toolbar.setEnabled(False)  # no painting during processing
+            self._stack.setEnabled(False)  # no drop/canvas interaction
+        else:
+            self._progress_bar.hide()
+            self._cancel_btn.hide()
+            self._toolbar.setEnabled(True)
+            self._stack.setEnabled(True)
+            self._worker = None
 
     def _update_status(self) -> None:
         """Show the media summary plus the active tool (and brush, when painting)."""
