@@ -64,12 +64,13 @@ class ProPainterEngine(BaseEngine):
             )
 
         # 2. Prepare workspace inside the caller-managed work_dir.
-        mask_dir = os.path.join(work_dir, "propainter_mask")
+        mask_path = os.path.join(work_dir, "mask.png")
         results_dir = os.path.join(work_dir, "propainter_results")
-        os.makedirs(mask_dir, exist_ok=True)
         os.makedirs(results_dir, exist_ok=True)
-        # A single mask frame → ProPainter applies it to every video frame.
-        cv2.imwrite(os.path.join(mask_dir, "00000.png"), mask)
+        # Write the mask as a single file — ProPainter applies it to every
+        # frame. A directory expects one mask per frame; with a single file in
+        # it, most frames get no mask → black fill instead of inpainting (L14).
+        cv2.imwrite(mask_path, mask)
 
         # 3. Build the command (ported from prototype run_propainter).
         # L13: ProPainter has its own venv (torch); resolve its interpreter
@@ -83,7 +84,7 @@ class ProPainterEngine(BaseEngine):
             python,  # L13: ProPainter's own interpreter
             script_path,
             "--video", media_path,
-            "--mask", mask_dir,
+            "--mask", mask_path,
             "--output", results_dir,
             "--mask_dilation", str(mask_dilation),
             "--neighbor_length", str(options["neighbor_length"]),

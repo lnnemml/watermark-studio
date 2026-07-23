@@ -48,3 +48,6 @@ The CLI prototype used LMB=paint, RMB=erase because OpenCV callbacks offered no 
 
 **L13. App venv ≠ ProPainter venv.**
 The desktop app needs PySide6 + opencv; ProPainter needs torch + torchvision. These don't belong in the same venv (conflicting deps, heavy install). L7's `sys.executable` assumed a single environment. Rule: resolve ProPainter's interpreter separately — auto-detect `{propainter_path}/venv/bin/python`, fall back to `sys.executable`, allow explicit override in settings.
+
+**L14. Pass mask as a file to ProPainter, not a directory.**
+ProPainter's `--mask` accepts both a single PNG (same mask for every frame) and a directory (one mask per frame). The engine originally passed a directory with a single `00000.png` inside — ProPainter applied it to frame 0 only and left the rest unmasked, producing black fill and near-instant "processing". The prototype always used a single file. Rule: `--mask mask.png` for whole-video masks; a directory is only needed for per-frame masks (future timeline feature).

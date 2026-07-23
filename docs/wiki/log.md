@@ -42,3 +42,12 @@ PySide6). Added resolve_python() to core/engines/propainter.py: checks
 {propainter_path}/venv/bin/python and .venv variant, falls back to
 sys.executable, overridable via propainter_python setting. Threaded through
 job_runner → job_worker → main_window. L7 amended, L13 added.
+
+## [2026-07-23] fix | fix(B6): pass mask as file not directory
+Manual testing B8 revealed ProPainter filled the mask with black instead of
+inpainting. Cause: engine passed `--mask propainter_mask/` (directory with one
+file) instead of `--mask mask.png` (single file). ProPainter applied the mask
+only to frame 0; remaining frames got no mask → black fill, near-instant
+completion. Fixed by writing the mask as `work_dir/mask.png` and passing the
+file path. Also restored the temp-dir cleanup line in job_runner.py (a debug
+print had replaced it). L14 added.

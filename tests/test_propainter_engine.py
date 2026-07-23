@@ -88,6 +88,11 @@ def test_process_builds_correct_command(tmp_path):
     assert kwargs["cwd"] == install
     assert kwargs["env"]["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:True"
 
+    # --mask must point to a single file, not a directory (L14).
+    mask_idx = cmd.index("--mask")
+    mask_arg = cmd[mask_idx + 1]
+    assert mask_arg.endswith(".png"), f"--mask should be a file, got: {mask_arg}"
+
     # fp16=False → no flag
     proc2 = _mock_proc(["Processing 3/3\n"], returncode=0)
     with patch("subprocess.Popen", return_value=proc2) as popen2:
@@ -240,3 +245,7 @@ def test_process_uses_resolved_python(tmp_path):
     cmd = popen.call_args.args[0]
     assert cmd[0] == str(venv_python)
     assert cmd[0] != sys.executable
+
+    # --mask must point to a single file, not a directory (L14).
+    mask_idx = cmd.index("--mask")
+    assert cmd[mask_idx + 1].endswith(".png")
