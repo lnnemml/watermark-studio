@@ -11,7 +11,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 
 ## Stage B — Pipeline
 - [x] **B5. Port core functions** — crop_planner, compositor (feathered masked blend) from `raw/prototypes/propainter_clean.py` into `core/`, standalone tests.
-- [ ] **B6. ProPainterEngine** — subprocess wrapper, stdout progress parsing, cancel, VRAM presets, free-VRAM preflight check.
+- [x] **B6. ProPainterEngine** — subprocess wrapper, stdout progress parsing, cancel, VRAM presets, free-VRAM preflight check.
 - [ ] **B7. JobRunner** — QThread worker with progress/log/finished/error signals, wired to UI progress bar + Cancel.
 - [ ] **B8. End-to-end happy path** — drop video → mask → Process → clean file in output folder. **Milestone: daily-usable tool.**
 

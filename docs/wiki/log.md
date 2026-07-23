@@ -25,3 +25,6 @@ Split across the core/ui boundary. `core/mask_model.py` (Qt-free): `MaskModel(wi
 
 ## [2026-07-23] step | B5 port core functions
 Added `core/crop_planner.py` (compute_crop_box from mask array, div-16 square crop clamped to frame; crop_mask helper) and `core/compositor.py` (build_feathered_alpha with dilate+gaussian, composite_frame for per-frame masked blend, composite_photo alias). Both Qt-free, pure numpy/cv2. Standalone pytest suite: tests/test_crop_planner.py (8 cases) + tests/test_compositor.py (8 cases), all pass. Note: cover-the-bbox step rounds side *up* to /16 (spec's round-down applies only to the frame-fit clamp) so the crop never clips the mask (test_basic_center).
+
+## [2026-07-23] step | B6 ProPainterEngine
+Added `core/engines/base.py` (BaseEngine ABC: process/name interface, CancelledError) and `core/engines/propainter.py` (ProPainterEngine: subprocess wrapper for inference_propainter.py, stdout progress parsing via fraction regex, cancel via terminate/kill, VRAM-preset-aware command builder, OOM/dependency/generic error detection with human messages; check_vram() nvidia-smi preflight; check_installation() path validator; CLI smoke test via __main__). Unit tests with mocked subprocess: tests/test_propainter_engine.py (10 cases), all pass.
