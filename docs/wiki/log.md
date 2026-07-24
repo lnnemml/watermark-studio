@@ -78,3 +78,16 @@ Added `core/engines/opencv_inpaint.py`: OpenCVInpaintEngine implementing BaseEng
 via cv2.inpaint (Telea default, Navier-Stokes option). Instant CPU-only inpainting
 for stills — quality fallback when iopaint/LaMa unavailable (ADR-0004, L5). CLI smoke
 test (crop → engine → composite) + 9 standalone tests. No UI integration yet (C10).
+
+## [2026-07-24] step | C10 LamaEngine + photo pipeline
+Added `core/engines/lama.py` (LamaEngine via iopaint, optional dep — graceful
+RuntimeError if absent, ADR-0004; RGB-in/BGR-out per L15). Added
+`run_photo_pipeline()` to `core/job_runner.py`: read → crop → engine → composite
+→ save (no ffmpeg). Added `select_photo_engine()` for auto-selection (LaMa if
+available, OpenCV fallback). Split `ui/job_worker.py` into VideoJobWorker +
+PhotoJobWorker (JobWorker kept as alias). Updated `ui/main_window.py`: removed
+the video-only guard, `_on_process` now dispatches by media_type into
+`_start_video_job`/`_start_photo_job`; photo output preserves the original
+extension (jpg/jpeg → png). iopaint noted optional in requirements.txt. Tests:
+test_lama_engine.py + test_photo_pipeline.py (64 passed, 3 skipped w/o iopaint).
+Stage C complete — photos are now supported.

@@ -29,12 +29,13 @@ from PySide6.QtWidgets import (
 )
 
 import config
+from core.engines.opencv_inpaint import OpenCVInpaintEngine
 from core.engines.propainter import ProPainterEngine, check_installation, check_vram
-from core.job_runner import check_ffmpeg
+from core.job_runner import check_ffmpeg, select_photo_engine
 from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
 from ui.drop_zone import DropZone
-from ui.job_worker import JobWorker
+from ui.job_worker import PhotoJobWorker, VideoJobWorker
 from ui.mask_canvas import (
     TOOL_ERASE,
     TOOL_NAVIGATE,
@@ -72,7 +73,8 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._mask_canvas)  # index 1
         self.setCentralWidget(self._stack)
 
-        self._worker: JobWorker | None = None
+        self._worker: VideoJobWorker | PhotoJobWorker | None = None
+        self._media_noun = "video"  # updated per job for success/error messages
         self._build_job_ui()
 
         self.statusBar().showMessage("Drop a video or photo to begin.")
@@ -139,7 +141,7 @@ class MainWindow(QMainWindow):
         self._process_action = QAction("Process", self)
         self._process_action.setShortcut("Ctrl+Return")
         self._process_action.setToolTip(
-            "Remove the masked area from the video (Ctrl+Enter)"
+            "Remove the masked area from the video or photo (Ctrl+Enter)"
         )
         self._process_action.triggered.connect(self._on_process)
         self._process_action.setEnabled(False)  # needs media + mask
@@ -232,22 +234,10 @@ class MainWindow(QMainWindow):
     # --- Job worker wiring -----------------------------------------------
 
     def _on_process(self) -> None:
-        """Validate prerequisites, build the output path, and start the pipeline."""
-        # 1. Media must be loaded.
+        """Validate the mask, then dispatch to the video or photo pipeline."""
         if self._current_info is None:
             return
 
-        # 2. Video only — photos are Stage C.
-        if self._current_info.media_type != "video":
-            QMessageBox.information(
-                self,
-                "Not yet supported",
-                "Photo processing is coming in a future update. "
-                "For now, only video files can be processed.",
-            )
-            return
-
-        # 3. Mask must not be empty.
         mask = self._mask_canvas.get_mask()
         if mask is None or not mask.any():
             QMessageBox.warning(
@@ -258,7 +248,17 @@ class MainWindow(QMainWindow):
             )
             return
 
-        # 4. ffmpeg must be available.
+        # Settings are read now (not at init) so path/preset changes take effect
+        # without a restart.
+        settings = config.load()
+        if self._current_info.media_type == "video":
+            self._start_video_job(mask, settings)
+        else:
+            self._start_photo_job(mask, settings)
+
+    def _start_video_job(self, mask, settings: dict) -> None:
+        """Validate the video prerequisites and launch a VideoJobWorker."""
+        # ffmpeg must be available.
         if not check_ffmpeg():
             QMessageBox.critical(
                 self,
@@ -268,9 +268,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        # 5. ProPainter must be installed. Settings are read now (not at init)
-        # so path/preset changes take effect without a restart.
-        settings = config.load()
+        # ProPainter must be installed.
         propainter_path = str(Path(settings["propainter_path"]).expanduser())
         propainter_python = settings.get("propainter_python", "")
         if not check_installation(propainter_path):
@@ -284,7 +282,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        # 6. VRAM preflight — a non-blocking warning (L6); the user decides.
+        # VRAM preflight — a non-blocking warning (L6); the user decides.
         free_vram = check_vram()
         if free_vram is not None and free_vram < 2560:
             answer = QMessageBox.warning(
@@ -301,29 +299,15 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-        # 7. Build the output path; never overwrite (numeric suffix on collision).
-        output_dir = Path(settings["output_dir"]).expanduser()
-        output_dir.mkdir(parents=True, exist_ok=True)
-        input_stem = Path(self._current_info.path).stem
-        output_path = str(output_dir / f"{input_stem}_clean.mp4")
-        if os.path.exists(output_path):
-            n = 2
-            while True:
-                candidate = str(output_dir / f"{input_stem}_clean_{n}.mp4")
-                if not os.path.exists(candidate):
-                    output_path = candidate
-                    break
-                n += 1
-
-        # 8. Resolve the VRAM preset and feather from settings.
+        output_path = self._build_output_path(settings, ".mp4")
         preset_key = settings.get("vram_preset", "4gb_safe")
         vram_preset = config.VRAM_PRESETS.get(
             preset_key, config.VRAM_PRESETS["4gb_safe"]
         )
         feather_px = settings.get("feather_px", 12)
 
-        # 9. Create the engine + worker and start.
-        worker = JobWorker(
+        self._media_noun = "video"
+        worker = VideoJobWorker(
             input_path=self._current_info.path,
             mask=mask,
             output_path=output_path,
@@ -335,7 +319,59 @@ class MainWindow(QMainWindow):
         )
         self._start_worker(worker)
 
-    def _start_worker(self, worker: JobWorker) -> None:
+    def _start_photo_job(self, mask, settings: dict) -> None:
+        """Auto-select the photo engine and launch a PhotoJobWorker.
+
+        No ffmpeg / ProPainter / VRAM checks — OpenCV is CPU-only and LaMa
+        manages its own GPU. jpg/jpeg inputs are written as PNG so the composite
+        isn't degraded by a second lossy round-trip; other formats keep their
+        extension.
+        """
+        engine = select_photo_engine()
+
+        input_ext = Path(self._current_info.path).suffix.lower()
+        out_ext = ".png" if input_ext in (".jpg", ".jpeg") else input_ext
+        if not out_ext:
+            out_ext = ".png"
+        output_path = self._build_output_path(settings, out_ext)
+        feather_px = settings.get("feather_px", 12)
+
+        self._media_noun = "photo"
+        worker = PhotoJobWorker(
+            input_path=self._current_info.path,
+            mask=mask,
+            output_path=output_path,
+            engine=engine,
+            feather_px=feather_px,
+        )
+        self._start_worker(worker)  # clears the log, then shows it
+
+        # Hint appended after _start_worker (which clears the log) so it sticks.
+        if isinstance(engine, OpenCVInpaintEngine):
+            self._log_text.appendPlainText(
+                "Using OpenCV inpainting (install iopaint for better quality "
+                "with LaMa)."
+            )
+
+    def _build_output_path(self, settings: dict, ext: str) -> str:
+        """Build ``{stem}_clean{ext}`` in the output dir; never overwrite.
+
+        Adds a numeric suffix (``_2``, ``_3``, …) on collision.
+        """
+        output_dir = Path(settings["output_dir"]).expanduser()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        stem = Path(self._current_info.path).stem
+        candidate = output_dir / f"{stem}_clean{ext}"
+        if not os.path.exists(candidate):
+            return str(candidate)
+        n = 2
+        while True:
+            candidate = output_dir / f"{stem}_clean_{n}{ext}"
+            if not os.path.exists(candidate):
+                return str(candidate)
+            n += 1
+
+    def _start_worker(self, worker: VideoJobWorker | PhotoJobWorker) -> None:
         """Connect a configured worker's signals and start it (called by B8)."""
         self._worker = worker
         worker.progress_updated.connect(self._on_progress)
@@ -359,7 +395,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Processing complete",
-            f"Clean video saved to:\n{output_path}",
+            f"Clean {self._media_noun} saved to:\n{output_path}",
         )
 
     def _on_finished_error(self, message: str) -> None:

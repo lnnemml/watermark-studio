@@ -1,8 +1,10 @@
-"""Video removal pipeline orchestration (steps 4–8 of the video pipeline).
+"""Removal pipeline orchestration for both video and photo.
 
-Synchronous and Qt-free so it can be tested standalone; the QThread wrapper that
-drives it in the background lives in ``ui/job_worker.py``. Given a source video
-and a full-frame mask, this module:
+Synchronous and Qt-free so it can be tested standalone; the QThread wrappers that
+drive these in the background live in ``ui/job_worker.py``.
+
+**Video** (:func:`run_video_pipeline`, steps 4–8) — given a source video and a
+full-frame mask:
 
     4. computes a square crop box around the mask (crop_planner)
     5. crops the video to that box with ffmpeg
@@ -10,10 +12,14 @@ and a full-frame mask, this module:
     7. composites the inpainted crop back, masked and feathered (L4)
     8. muxes the original audio onto the result
 
-Progress is reported as an overall 0.0–1.0 fraction weighted so ProPainter — by
-far the slowest stage — dominates the bar. A managed temp dir holds every
-intermediate artifact and is always removed in a ``finally`` block, including on
-cancel or error.
+**Photo** (:func:`run_photo_pipeline`) — the same shape minus ffmpeg, audio, and
+the frame loop: read → crop → inpaint → composite → save. The engine is chosen by
+:func:`select_photo_engine` (LaMa if iopaint is available, else the OpenCV
+fallback — ADR-0004).
+
+Progress is reported as an overall 0.0–1.0 fraction weighted so the slow inpaint
+stage dominates the bar. A managed temp dir holds every intermediate artifact and
+is always removed in a ``finally`` block, including on cancel or error.
 """
 
 from __future__ import annotations
@@ -143,6 +149,117 @@ def run_video_pipeline(
 
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def run_photo_pipeline(
+    input_path: str,
+    mask: np.ndarray,
+    output_path: str,
+    engine: BaseEngine,
+    feather_px: int = 12,
+    max_crop: int = 320,
+    progress_cb: Callable[[float], None] | None = None,
+    log_cb: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> str:
+    """Run the full photo removal pipeline and return ``output_path``.
+
+    The same shape as :func:`run_video_pipeline` minus ffmpeg, audio, and the
+    per-frame loop: read → crop → inpaint → composite → save.
+
+    Args:
+        input_path: Source image file.
+        mask: Full-image uint8 (H, W) mask, 255 = pixels to remove.
+        output_path: Destination file (its directory must already exist).
+        engine: A photo :class:`BaseEngine` (LaMa or OpenCV) — see
+            :func:`select_photo_engine`.
+        feather_px: Feather radius for the masked composite (L4).
+        max_crop: Maximum crop side length (photos have no VRAM preset; the
+            default matches the ``4gb_safe`` video preset).
+        progress_cb: Called with overall progress in [0.0, 1.0].
+        log_cb: Called with human-readable stage messages.
+        cancel_event: When set, the pipeline aborts and raises CancelledError.
+
+    Returns:
+        ``output_path`` on success.
+
+    Raises:
+        CancelledError: If cancellation was requested.
+        ValueError: If the mask is empty (from crop_planner).
+        RuntimeError: If the image cannot be read or the engine fails.
+    """
+    work_dir = tempfile.mkdtemp(prefix="wms_photo_")
+    try:
+        _check_cancel(cancel_event)
+
+        # Read the source image.
+        original = cv2.imread(input_path)
+        if original is None:
+            raise RuntimeError(
+                f"Cannot read image '{input_path}'. Check that the file exists "
+                "and is a supported image format."
+            )
+        h, w = original.shape[:2]
+
+        # Crop around the mask (same planner as video).
+        cx, cy, cw, ch = crop_planner.compute_crop_box(mask, w, h, max_crop)
+        cropped_mask = crop_planner.crop_mask(mask, cx, cy, cw, ch)
+        cropped_image = original[cy : cy + ch, cx : cx + cw]
+        _log(log_cb, f"Crop box: ({cx}, {cy}) {cw}×{ch}")
+
+        crop_path = os.path.join(work_dir, "crop.png")
+        cv2.imwrite(crop_path, cropped_image)
+
+        # Run the inpainting engine on the crop.
+        _check_cancel(cancel_event)
+        _log(log_cb, f"Running {engine.name}...")
+        _progress(progress_cb, 0.1)
+        inpainted_path = engine.process(
+            crop_path,
+            cropped_mask,
+            {"work_dir": work_dir},
+            progress_cb=lambda p: _progress(progress_cb, 0.1 + p * 0.7),
+            cancel_event=cancel_event,
+        )
+        _progress(progress_cb, 0.8)
+
+        # Composite the inpainted crop back, masked and feathered (L4).
+        _check_cancel(cancel_event)
+        _log(log_cb, "Compositing...")
+        inpainted_crop = cv2.imread(inpainted_path)
+        if inpainted_crop is None:
+            raise RuntimeError("Engine produced an unreadable output image.")
+        alpha = compositor.build_feathered_alpha(cropped_mask, feather_px)
+        result = compositor.composite_photo(original, inpainted_crop, cx, cy, alpha)
+
+        cv2.imwrite(output_path, result)
+        _progress(progress_cb, 1.0)
+
+        _log(log_cb, f"Done — saved to {output_path}")
+        return output_path
+
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def select_photo_engine() -> BaseEngine:
+    """Choose the best available photo inpainting engine.
+
+    LaMa (via iopaint) if available, otherwise the OpenCV fallback (ADR-0004).
+    Capability-aware, never hardcoded — the app degrades gracefully when iopaint
+    is absent.
+    """
+    try:
+        from core.engines.lama import LamaEngine
+
+        if LamaEngine.check_available():
+            return LamaEngine()
+    except ImportError:
+        pass
+
+    from core.engines.opencv_inpaint import OpenCVInpaintEngine
+
+    return OpenCVInpaintEngine()
 
 
 # --- Callback / cancel helpers ------------------------------------------------

@@ -18,7 +18,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 
 ## Stage C — Photos
 - [x] **C9. OpenCVEngine** — instant CPU inpainting for stills (fallback path).
-- [ ] **C10. LamaEngine** — LaMa via iopaint, engine auto-selection by media type, graceful degradation if iopaint absent.
+- [x] **C10. LamaEngine** — LaMa via iopaint, engine auto-selection by media type, graceful degradation if iopaint absent.
 
 ## Stage D — Production features
 - [ ] **D11. Mask presets** — save/load/apply masks keyed to resolution ("Gemini sparkle 1080×1920"). One-click repeat workflow.
