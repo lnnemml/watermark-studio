@@ -17,7 +17,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
   *Known limitation: single-file-per-session (restart to process another). Addressed in D14.*
 
 ## Stage C — Photos
-- [ ] **C9. OpenCVEngine** — instant CPU inpainting for stills (fallback path).
+- [x] **C9. OpenCVEngine** — instant CPU inpainting for stills (fallback path).
 - [ ] **C10. LamaEngine** — LaMa via iopaint, engine auto-selection by media type, graceful degradation if iopaint absent.
 
 ## Stage D — Production features

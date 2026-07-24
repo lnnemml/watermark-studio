@@ -8,7 +8,7 @@ UI (PySide6)  →  never does heavy work; signals/slots only
         │
 Core (pure Python, no Qt imports — testable standalone)
   MediaProbe · MaskModel (undo stack) · CropPlanner · Compositor · JobRunner (QThread lives in ui-adjacent wrapper)
-  engines/: base.py interface · ProPainterEngine · LamaEngine · OpenCVEngine
+  engines/: base.py interface · ProPainterEngine · LamaEngine · OpenCVInpaintEngine (opencv_inpaint.py)
 ```
 
 Engine interface: `process(media_path, mask, options, progress_cb, cancel_event) -> result_path`.

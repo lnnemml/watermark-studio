@@ -72,3 +72,9 @@ ProPainter venv (L13), (2) fix(B6) mask as file not directory (L14),
 (3) fix(B5,B6) crop floor — max_crop as minimum viable crop size (L14).
 Known limitation: after processing, the user must restart the app to process
 another file (no re-drop or File→Open yet; planned for D14 Polish).
+
+## [2026-07-24] step | C9 OpenCVInpaintEngine
+Added `core/engines/opencv_inpaint.py`: OpenCVInpaintEngine implementing BaseEngine
+via cv2.inpaint (Telea default, Navier-Stokes option). Instant CPU-only inpainting
+for stills — quality fallback when iopaint/LaMa unavailable (ADR-0004, L5). CLI smoke
+test (crop → engine → composite) + 9 standalone tests. No UI integration yet (C10).
