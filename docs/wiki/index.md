@@ -13,7 +13,7 @@ Catalog of all wiki pages. Update this file whenever a page is added or signific
 - [decisions/0001-pyside6-over-web-ui.md](decisions/0001-pyside6-over-web-ui.md) — desktop Qt over Gradio/web.
 - [decisions/0002-crop-pipeline-for-propainter.md](decisions/0002-crop-pipeline-for-propainter.md) — process a small crop, not the full frame.
 - [decisions/0003-masked-composite-only.md](decisions/0003-masked-composite-only.md) — composite only masked pixels back, feathered.
-- [decisions/0004-lama-for-photos.md](decisions/0004-lama-for-photos.md) — LaMa via iopaint for stills; OpenCV as fallback.
+- [decisions/0004-lama-for-photos.md](decisions/0004-lama-for-photos.md) — LaMa for stills (loaded directly via torch.jit, iopaint dropped); OpenCV as fallback.
 - [decisions/0005-manual-mask-no-autodetect.md](decisions/0005-manual-mask-no-autodetect.md) — manual brush editor; auto-detection retired.
 
 ## Raw sources (immutable, in /raw)

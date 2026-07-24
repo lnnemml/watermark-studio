@@ -102,3 +102,11 @@ gates on torch, not iopaint. Verified end-to-end on CPU (torch 2.7.1): red block
 filled with background tone. requirements.txt, ADR-0004 (superseded detail),
 L15, architecture.md updated. Tests updated (torch-gated, weights-gated to avoid
 download in CI).
+
+## [2026-07-24] note | Single venv consolidation
+Consolidated from two Python environments (.venv + ~/watermark-env) into
+one .venv. All deps coexist: PySide6, torch, torchvision, ProPainter deps
+(av, einops, scipy, timm, etc.), LaMa (direct torch.jit.load). Deleted
+~/watermark-env. Updated L13 (no longer recommends split), added L16
+(ProPainter deps compatibility). propainter_python config set to empty
+string (= sys.executable).

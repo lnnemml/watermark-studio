@@ -35,7 +35,7 @@ Same shape as video minus ffmpeg, audio, and the frame loop (`core.job_runner.ru
 5. Compositor: paste back **only masked pixels**, feathered alpha (~12px); everything else stays byte-original (ADR-0003)
 6. Write to output folder — original extension preserved, except jpg/jpeg → png (avoid a second lossy round-trip)
 
-torch is an optional dependency (not in `requirements.txt`); absent it, `LamaEngine.check_available()` returns False and auto-selection degrades to OpenCV. LaMa's weights download once to `~/.cache/watermark-studio/big-lama.pt` (MD5-verified) — no iopaint, no vendored model.
+torch is an optional dependency (not in `requirements.txt`); absent it, `LamaEngine.check_available()` returns False and auto-selection degrades to OpenCV. LaMa's weights download once to `~/.cache/watermark-studio/big-lama.pt` (MD5-verified) — loaded directly with `torch.jit.load`, no vendored model. Everything runs in one venv (PySide6, torch, opencv, ProPainter deps — L13).
 
 ## VRAM presets
 

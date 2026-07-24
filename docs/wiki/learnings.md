@@ -46,11 +46,14 @@ The CLI prototype used LMB=paint, RMB=erase because OpenCV callbacks offered no 
 
 ## GPU / environment (continued)
 
-**L13. App venv ≠ ProPainter venv.**
-The desktop app needs PySide6 + opencv; ProPainter needs torch + torchvision. These don't belong in the same venv (conflicting deps, heavy install). L7's `sys.executable` assumed a single environment. Rule: resolve ProPainter's interpreter separately — auto-detect `{propainter_path}/venv/bin/python`, fall back to `sys.executable`, allow explicit override in settings.
+**L13. One venv for everything works — separate envs were premature.**
+Originally split into app venv (PySide6) and watermark-env (torch + ProPainter deps) assuming they'd conflict. They don't — PySide6, torch, torchvision, and all ProPainter deps (av, einops, scipy, scikit-image, timm, etc.) coexist fine in one venv. Rule: start with one venv; split only if you hit an actual conflict, not a hypothetical one. Empty `propainter_python` config = use `sys.executable` = the app's own interpreter.
 
 **L14. max_crop is a floor AND a ceiling; mask is a file not a directory.**
 Two bugs from porting the prototype, both producing black fill instead of inpainting. (a) `crop_planner` treated `max_crop` as a ceiling only — a 40px watermark produced a 64px crop, giving ProPainter no context to reconstruct the background. The prototype uses 320 as a fixed starting point. Rule: `crop_size = max(bbox, max_crop)` then cap at `max_crop`. (b) The engine passed `--mask propainter_mask/` (directory with one `00000.png`). ProPainter interprets a directory as per-frame masks; with one file for a whole video, only frame 0 got a mask. Rule: `--mask mask.png` for whole-video masks; per-frame directories are only for the future timeline feature.
 
 **L15. LaMa is a JIT model — load directly, skip iopaint.**
 iopaint (archived Aug 2025) drags in ~2 GB of unneeded dependencies (gradio, fastapi, diffusers, Stable Diffusion) just to run one `torch.jit` model. The actual LaMa inference is: `norm_img` (HWC uint8 → CHW float32 [0..1]) → torch tensor → `model(image, mask)` → clip → uint8. The **input image is RGB** `(H,W,3)`, the mask is binarized `(mask > 0)`, and the **returned image is BGR** — so convert BGR→RGB in, write straight out. Rule: download `big-lama.pt` once, load with `torch.jit.load`, run inference directly. No iopaint needed. Model cached in `~/.cache/watermark-studio/big-lama.pt` (MD5-verified on download). torch is imported lazily in `process()`/`check_available()`, so importing the module works without torch and a missing torch degrades to the OpenCV fallback (ADR-0004).
+
+**L16. ProPainter deps are lightweight — no conflicts with the app stack.**
+ProPainter's requirements (av, addict, einops, future, scipy, matplotlib, scikit-image, imageio-ffmpeg, pyyaml, requests, timm, yapf) all install cleanly alongside PySide6 and torch. The only opencv conflict to watch: ProPainter wants `opencv-python`, app uses `opencv-python-headless`. Stick with headless — it provides the same cv2 module without X11/GTK deps.
