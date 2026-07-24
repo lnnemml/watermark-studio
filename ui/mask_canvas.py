@@ -120,6 +120,18 @@ class MaskCanvas(PreviewCanvas):
         """Return the current mask, or None if no media is loaded."""
         return None if self._model is None else self._model.get_mask()
 
+    def apply_preset_mask(self, mask: np.ndarray) -> None:
+        """Apply a preset mask array to the current model, then repaint.
+
+        Delegates to :meth:`MaskModel.load_mask` (undoable) and refreshes the
+        overlay. No-op if no media is loaded. Propagates ``ValueError`` from the
+        model if the mask shape does not match the loaded media.
+        """
+        if self._model is None:
+            return
+        self._model.load_mask(mask)
+        self._refresh_overlay()
+
     def set_tool(self, mode: str) -> None:
         """Activate a tool mode and update the cursor + brush-outline visibility.
 

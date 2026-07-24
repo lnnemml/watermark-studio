@@ -19,16 +19,24 @@ import cv2
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
 from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
     QDockWidget,
+    QHBoxLayout,
+    QInputDialog,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QStackedWidget,
+    QVBoxLayout,
 )
 
 import config
+from core import preset_manager
 from core.engines.opencv_inpaint import OpenCVInpaintEngine
 from core.engines.propainter import ProPainterEngine, check_installation, check_vram
 from core.job_runner import check_ffmpeg, select_photo_engine
@@ -138,6 +146,35 @@ class MainWindow(QMainWindow):
 
         toolbar.addSeparator()
 
+        # Mask presets (D11): save the current mask, apply a resolution-matched
+        # one, or open the housekeeping dialog. Live in the toolbar so they are
+        # disabled together with it (no media / during processing).
+        self._save_preset_action = QAction("Save Preset", self)
+        self._save_preset_action.setShortcut("Ctrl+S")
+        self._save_preset_action.setToolTip(
+            "Save the painted mask as a reusable preset for this resolution "
+            "(Ctrl+S)"
+        )
+        self._save_preset_action.triggered.connect(self._on_save_preset)
+        toolbar.addAction(self._save_preset_action)
+
+        self._load_preset_action = QAction("Load Preset", self)
+        self._load_preset_action.setShortcut("Ctrl+L")
+        self._load_preset_action.setToolTip(
+            "Apply a saved mask preset matching this media's resolution (Ctrl+L)"
+        )
+        self._load_preset_action.triggered.connect(self._on_load_preset)
+        toolbar.addAction(self._load_preset_action)
+
+        self._manage_presets_action = QAction("Manage Presets...", self)
+        self._manage_presets_action.setToolTip(
+            "View and delete saved mask presets (all resolutions)"
+        )
+        self._manage_presets_action.triggered.connect(self._on_manage_presets)
+        toolbar.addAction(self._manage_presets_action)
+
+        toolbar.addSeparator()
+
         self._process_action = QAction("Process", self)
         self._process_action.setShortcut("Ctrl+Return")
         self._process_action.setToolTip(
@@ -230,6 +267,78 @@ class MainWindow(QMainWindow):
 
     def _on_brush_size_changed(self, size: int) -> None:
         self._update_status()
+
+    # --- Mask presets (D11) ----------------------------------------------
+
+    def _on_save_preset(self) -> None:
+        """Save the current mask as a resolution-keyed preset (Ctrl+S)."""
+        if self._current_info is None:
+            return
+        mask = self._mask_canvas.get_mask()
+        if mask is None or not mask.any():
+            QMessageBox.warning(
+                self,
+                "Empty mask",
+                "Paint the area you want to remove before saving a preset.",
+            )
+            return
+
+        width, height = self._current_info.width, self._current_info.height
+        suggestion = f"{width}×{height} preset"
+        name, ok = QInputDialog.getText(
+            self, "Save Preset", "Preset name:", text=suggestion
+        )
+        if not ok or not name.strip():
+            return
+
+        try:
+            preset_manager.save_preset(name.strip(), mask, width, height)
+        except (ValueError, OSError) as err:
+            QMessageBox.warning(self, "Could not save preset", str(err))
+            return
+        self.statusBar().showMessage(f"Preset '{name.strip()}' saved.", 5000)
+
+    def _on_load_preset(self) -> None:
+        """Apply a preset matching the current media's resolution (Ctrl+L)."""
+        if self._current_info is None:
+            return
+        width, height = self._current_info.width, self._current_info.height
+
+        try:
+            presets = preset_manager.list_presets((width, height))
+        except OSError as err:
+            QMessageBox.warning(self, "Could not list presets", str(err))
+            return
+
+        if not presets:
+            QMessageBox.information(
+                self,
+                "No presets",
+                f"No presets for this resolution ({width}×{height}). "
+                "Paint a mask and save it with Ctrl+S.",
+            )
+            return
+
+        names = [p["name"] for p in presets]
+        name, ok = QInputDialog.getItem(
+            self, "Load Preset", "Apply preset:", names, 0, editable=False
+        )
+        if not ok:
+            return
+        chosen = presets[names.index(name)]
+
+        try:
+            mask, _meta = preset_manager.load_preset(chosen["path"])
+            self._mask_canvas.apply_preset_mask(mask)
+        except (FileNotFoundError, ValueError, OSError) as err:
+            QMessageBox.warning(self, "Could not load preset", str(err))
+            return
+        self.statusBar().showMessage(f"Preset '{name}' applied.", 5000)
+
+    def _on_manage_presets(self) -> None:
+        """Open a minimal dialog to review and delete presets (all resolutions)."""
+        dialog = _ManagePresetsDialog(self)
+        dialog.exec()
 
     # --- Job worker wiring -----------------------------------------------
 
@@ -462,6 +571,66 @@ class MainWindow(QMainWindow):
                 )
             return image
         return _read_first_frame(info.path)
+
+
+class _ManagePresetsDialog(QDialog):
+    """Minimal housekeeping dialog: list every preset and delete selected ones.
+
+    Shows all resolutions (unlike Load Preset, which filters to the current
+    media) so the user can prune stale presets. Not a main workflow element.
+    """
+
+    def __init__(self, parent: QMainWindow | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Manage Presets")
+        self.setMinimumSize(360, 280)
+
+        layout = QVBoxLayout(self)
+        self._list = QListWidget()
+        layout.addWidget(self._list)
+
+        buttons = QHBoxLayout()
+        self._delete_btn = QPushButton("Delete")
+        self._delete_btn.clicked.connect(self._on_delete)
+        buttons.addWidget(self._delete_btn)
+        buttons.addStretch(1)
+        close_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close_box.rejected.connect(self.reject)
+        buttons.addWidget(close_box)
+        layout.addLayout(buttons)
+
+        self._reload()
+
+    def _reload(self) -> None:
+        """Repopulate the list from disk, preserving each preset's JSON path."""
+        self._list.clear()
+        for preset in preset_manager.list_presets():
+            label = f"{preset['name']}  ({preset['width']}×{preset['height']})"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, preset["path"])
+            self._list.addItem(item)
+        self._delete_btn.setEnabled(self._list.count() > 0)
+
+    def _on_delete(self) -> None:
+        item = self._list.currentItem()
+        if item is None:
+            return
+        name = item.text()
+        answer = QMessageBox.question(
+            self,
+            "Delete preset",
+            f"Delete preset '{name}'? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            preset_manager.delete_preset(item.data(Qt.ItemDataRole.UserRole))
+        except OSError as err:
+            QMessageBox.warning(self, "Could not delete preset", str(err))
+            return
+        self._reload()
 
 
 def _read_first_frame(video_path: str):

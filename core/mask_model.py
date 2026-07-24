@@ -89,3 +89,21 @@ class MaskModel:
         self._push_undo()
         self._redo.clear()
         self._mask[:] = 0
+
+    def load_mask(self, mask: np.ndarray) -> None:
+        """Replace the current mask with a preset mask.
+
+        Pushes the current state to undo (so applying a preset is undoable) and
+        clears the redo stack. The incoming ``mask`` must match the model's
+        ``(H, W)``.
+
+        :raises ValueError: if ``mask`` shape does not match the model.
+        """
+        if mask.shape != self._mask.shape:
+            raise ValueError(
+                f"Preset mask shape {mask.shape} does not match model "
+                f"{self._mask.shape}."
+            )
+        self._push_undo()
+        self._redo.clear()
+        self._mask = mask.astype(np.uint8, copy=True)

@@ -20,6 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "propainter_path": "~/Documents/ProPainter",
     "propainter_python": "",  # empty = auto-detect from ProPainter venv
     "output_dir": "~/Videos/watermark-studio",
+    "presets_dir": "~/.config/watermark-studio/presets",
     "vram_preset": "4gb_safe",
     "feather_px": 12,
 }

@@ -7,7 +7,7 @@ UI (PySide6)  →  never does heavy work; signals/slots only
   MainWindow / DropZone / PreviewCanvas+MaskCanvas / Timeline / JobQueuePanel / SettingsDialog
         │
 Core (pure Python, no Qt imports — testable standalone)
-  MediaProbe · MaskModel (undo stack) · CropPlanner · Compositor · JobRunner (QThread lives in ui-adjacent wrapper)
+  MediaProbe · MaskModel (undo stack) · CropPlanner · Compositor · PresetManager (mask presets) · JobRunner (QThread lives in ui-adjacent wrapper)
   engines/: base.py interface · ProPainterEngine (propainter.py) · LamaEngine (lama.py, direct torch.jit) · OpenCVInpaintEngine (opencv_inpaint.py)
 ```
 
@@ -51,3 +51,4 @@ Preflight: query `nvidia-smi --query-gpu=memory.free`; warn below 2.5 GB free (d
 - ProPainter repo path: user setting (default `~/Documents/ProPainter`), invoked via subprocess with the app's Python.
 - Temp workdir: managed, cleaned on finish/cancel/error.
 - Output folder: user setting, persisted.
+- Mask presets dir: user setting (default `~/.config/watermark-studio/presets`), each preset a `{slug}.json` (name/width/height/created) + `{slug}.png` (full-res grayscale mask). Resolution-keyed: only presets matching the loaded media's `(width, height)` are offered on load. The repo's `presets/` folder is reserved for future bundled examples, not user presets.

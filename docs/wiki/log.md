@@ -110,3 +110,10 @@ one .venv. All deps coexist: PySide6, torch, torchvision, ProPainter deps
 ~/watermark-env. Updated L13 (no longer recommends split), added L16
 (ProPainter deps compatibility). propainter_python config set to empty
 string (= sys.executable).
+
+## [2026-07-24] step | D11 mask presets
+Added `core/preset_manager.py`: save/load/delete mask presets as JSON+PNG in
+~/.config/watermark-studio/presets/, keyed to resolution. `MaskModel.load_mask()`
+makes preset application undoable. UI: Save Preset (Ctrl+S), Load Preset (Ctrl+L),
+Manage Presets dialog. Tests: test_preset_manager.py (13 cases). Presets enable
+one-click repeat workflow for recurring watermark positions.
