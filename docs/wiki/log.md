@@ -91,3 +91,14 @@ the video-only guard, `_on_process` now dispatches by media_type into
 extension (jpg/jpeg → png). iopaint noted optional in requirements.txt. Tests:
 test_lama_engine.py + test_photo_pipeline.py (64 passed, 3 skipped w/o iopaint).
 Stage C complete — photos are now supported.
+
+## [2026-07-24] fix | C10 LamaEngine — drop iopaint, direct torch.jit.load
+Rewrote `core/engines/lama.py` to load `big-lama.pt` directly via
+`torch.jit.load` instead of iopaint (archived Aug 2025, ~2 GB of unneeded deps).
+Weights download once to `~/.cache/watermark-studio/big-lama.pt`, MD5-verified;
+inference ported verbatim from iopaint's LaMa.forward (norm_img → tensor →
+model(image, mask) → clip → uint8, RGB-in/BGR-out). `check_available()` now
+gates on torch, not iopaint. Verified end-to-end on CPU (torch 2.7.1): red block
+filled with background tone. requirements.txt, ADR-0004 (superseded detail),
+L15, architecture.md updated. Tests updated (torch-gated, weights-gated to avoid
+download in CI).

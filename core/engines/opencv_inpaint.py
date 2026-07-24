@@ -1,8 +1,8 @@
 """OpenCVInpaintEngine — instant CPU-only inpainting for stills.
 
-This is the photo pipeline's *fallback* engine (ADR-0004): when iopaint/LaMa is
-unavailable, we degrade to classical inpainting via a single ``cv2.inpaint()``
-call. No subprocess, no GPU, near-instant.
+This is the photo pipeline's *fallback* engine (ADR-0004): when the LaMa engine
+(which needs torch) is unavailable, we degrade to classical inpainting via a
+single ``cv2.inpaint()`` call. No subprocess, no GPU, near-instant.
 
 Quality caveat (learnings.md L5): classical inpainting fills only from same-frame
 neighbours, so it has no temporal context to draw on the way ProPainter does and

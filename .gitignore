@@ -11,5 +11,7 @@ build/
 # runtime
 *.log
 tmp/
+# engine CLI smoke-test outputs (written to CWD by _main())
+*_smoke_result.png
 tests/fixtures/*.mp4
 tests/fixtures/*.mov

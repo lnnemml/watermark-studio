@@ -349,7 +349,7 @@ class MainWindow(QMainWindow):
         # Hint appended after _start_worker (which clears the log) so it sticks.
         if isinstance(engine, OpenCVInpaintEngine):
             self._log_text.appendPlainText(
-                "Using OpenCV inpainting (install iopaint for better quality "
+                "Using OpenCV inpainting (install PyTorch for better quality "
                 "with LaMa)."
             )
 

@@ -8,7 +8,7 @@ UI (PySide6)  →  never does heavy work; signals/slots only
         │
 Core (pure Python, no Qt imports — testable standalone)
   MediaProbe · MaskModel (undo stack) · CropPlanner · Compositor · JobRunner (QThread lives in ui-adjacent wrapper)
-  engines/: base.py interface · ProPainterEngine (propainter.py) · LamaEngine (lama.py) · OpenCVInpaintEngine (opencv_inpaint.py)
+  engines/: base.py interface · ProPainterEngine (propainter.py) · LamaEngine (lama.py, direct torch.jit) · OpenCVInpaintEngine (opencv_inpaint.py)
 ```
 
 Engine interface: `process(media_path, mask, options, progress_cb, cancel_event) -> result_path`.
@@ -31,11 +31,11 @@ Same shape as video minus ffmpeg, audio, and the frame loop (`core.job_runner.ru
 1. MediaProbe → resolution (photos have no fps/mean-frame; preview is the image itself)
 2. User paints mask (or applies preset)
 3. CropPlanner: minimal square around mask, divisible by 16, clamped (same planner as video; `max_crop` 320)
-4. Engine on the crop — auto-selected by `select_photo_engine()`: **LaMa** (via iopaint) if available, else **OpenCV** fallback (ADR-0004). No VRAM preflight (OpenCV is CPU; LaMa self-manages GPU).
+4. Engine on the crop — auto-selected by `select_photo_engine()`: **LaMa** (`big-lama.pt` loaded directly with `torch.jit.load`) if torch is available, else **OpenCV** fallback (ADR-0004). No VRAM preflight (OpenCV is CPU; LaMa self-manages GPU).
 5. Compositor: paste back **only masked pixels**, feathered alpha (~12px); everything else stays byte-original (ADR-0003)
 6. Write to output folder — original extension preserved, except jpg/jpeg → png (avoid a second lossy round-trip)
 
-iopaint is an optional dependency (not in `requirements.txt`); absent it, `LamaEngine.process()` raises a guiding `RuntimeError` and auto-selection degrades to OpenCV.
+torch is an optional dependency (not in `requirements.txt`); absent it, `LamaEngine.check_available()` returns False and auto-selection degrades to OpenCV. LaMa's weights download once to `~/.cache/watermark-studio/big-lama.pt` (MD5-verified) — no iopaint, no vendored model.
 
 ## VRAM presets
 

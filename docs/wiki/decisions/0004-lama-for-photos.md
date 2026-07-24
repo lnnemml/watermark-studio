@@ -9,6 +9,18 @@ ProPainter is video-only (needs temporal neighbors). Photos need their own engin
 LamaEngine uses the `iopaint` package as a library (optional dependency). If absent or GPU unavailable, fall back to OpenCVEngine with an honest quality warning.
 
 ## Consequences
-- Photo quality matches the video pipeline's bar when iopaint is installed.
+- Photo quality matches the video pipeline's bar when LaMa is available.
 - App must degrade gracefully: engine selection is capability-aware, not hardcoded.
-- Note: IOPaint also exists as a standalone app; we deliberately consume it as a library to keep one unified UI and the masked-composite guarantee (ADR-0003).
+
+## Superseded detail (2026-07-24)
+The original plan was to consume **iopaint** as a library for LaMa. This was
+replaced with a **direct `torch.jit.load`** of `big-lama.pt`:
+- iopaint was archived (Aug 2025) and pulled in ~2 GB of unrelated dependencies
+  (gradio, fastapi, diffusers, Stable Diffusion) just to run one JIT model.
+- We already ship torch (ProPainter needs it), so LaMa needs no extra deps.
+- `LamaEngine` now downloads `big-lama.pt` once to `~/.cache/watermark-studio/`
+  (MD5-verified) and runs inference directly (see L15). The capability gate is
+  now "is torch importable", not "is iopaint importable".
+The decision itself (LaMa preferred, OpenCV fallback, graceful degradation) is
+unchanged — only the delivery mechanism. The "one unified UI + masked-composite
+guarantee" rationale still holds, now trivially since we call the model directly.

@@ -14,7 +14,7 @@ full-frame mask:
 
 **Photo** (:func:`run_photo_pipeline`) — the same shape minus ffmpeg, audio, and
 the frame loop: read → crop → inpaint → composite → save. The engine is chosen by
-:func:`select_photo_engine` (LaMa if iopaint is available, else the OpenCV
+:func:`select_photo_engine` (LaMa if torch is available, else the OpenCV
 fallback — ADR-0004).
 
 Progress is reported as an overall 0.0–1.0 fraction weighted so the slow inpaint
@@ -217,7 +217,7 @@ def run_photo_pipeline(
         inpainted_path = engine.process(
             crop_path,
             cropped_mask,
-            {"work_dir": work_dir},
+            {"work_dir": work_dir, "log_cb": log_cb},
             progress_cb=lambda p: _progress(progress_cb, 0.1 + p * 0.7),
             cancel_event=cancel_event,
         )
@@ -245,9 +245,9 @@ def run_photo_pipeline(
 def select_photo_engine() -> BaseEngine:
     """Choose the best available photo inpainting engine.
 
-    LaMa (via iopaint) if available, otherwise the OpenCV fallback (ADR-0004).
-    Capability-aware, never hardcoded — the app degrades gracefully when iopaint
-    is absent.
+    LaMa (direct torch.jit) if torch is available, otherwise the OpenCV fallback
+    (ADR-0004). Capability-aware, never hardcoded — the app degrades gracefully
+    when torch is absent.
     """
     try:
         from core.engines.lama import LamaEngine
