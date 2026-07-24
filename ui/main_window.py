@@ -74,6 +74,8 @@ class MainWindow(QMainWindow):
         self._mask_canvas.brush_size_changed.connect(self._on_brush_size_changed)
         self._mask_canvas.tool_changed.connect(self._on_tool_changed)
 
+        self._batch_dialog: QDialog | None = None
+        self._build_menu_bar()
         self._build_toolbar()
 
         self._stack = QStackedWidget()
@@ -116,6 +118,30 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, log_dock)
         log_dock.hide()
         self._log_dock = log_dock
+
+    # --- Menu bar --------------------------------------------------------
+
+    def _build_menu_bar(self) -> None:
+        """File menu. Batch Process is always enabled (it uses presets, not the
+        canvas mask), so the user can open it without a file loaded."""
+        file_menu = self.menuBar().addMenu("&File")
+
+        self._batch_action = QAction("&Batch Process...", self)
+        self._batch_action.setShortcut("Ctrl+B")
+        self._batch_action.setToolTip("Process multiple files with a preset mask")
+        self._batch_action.triggered.connect(self._on_batch_process)
+        file_menu.addAction(self._batch_action)
+
+    def _on_batch_process(self) -> None:
+        """Open the modeless batch dialog (reusing an existing one if open)."""
+        from ui.batch_dialog import BatchDialog  # deferred: avoids import cycle
+
+        if self._batch_dialog is not None and self._batch_dialog.isVisible():
+            self._batch_dialog.raise_()
+            self._batch_dialog.activateWindow()
+            return
+        self._batch_dialog = BatchDialog(self)
+        self._batch_dialog.show()
 
     # --- Toolbar ---------------------------------------------------------
 
@@ -463,22 +489,8 @@ class MainWindow(QMainWindow):
             )
 
     def _build_output_path(self, settings: dict, ext: str) -> str:
-        """Build ``{stem}_clean{ext}`` in the output dir; never overwrite.
-
-        Adds a numeric suffix (``_2``, ``_3``, …) on collision.
-        """
-        output_dir = Path(settings["output_dir"]).expanduser()
-        output_dir.mkdir(parents=True, exist_ok=True)
-        stem = Path(self._current_info.path).stem
-        candidate = output_dir / f"{stem}_clean{ext}"
-        if not os.path.exists(candidate):
-            return str(candidate)
-        n = 2
-        while True:
-            candidate = output_dir / f"{stem}_clean_{n}{ext}"
-            if not os.path.exists(candidate):
-                return str(candidate)
-            n += 1
+        """Thin wrapper over :func:`build_output_path` for the current media."""
+        return build_output_path(self._current_info.path, settings, ext)
 
     def _start_worker(self, worker: VideoJobWorker | PhotoJobWorker) -> None:
         """Connect a configured worker's signals and start it (called by B8)."""
@@ -571,6 +583,27 @@ class MainWindow(QMainWindow):
                 )
             return image
         return _read_first_frame(info.path)
+
+
+def build_output_path(input_path: str, settings: dict, ext: str) -> str:
+    """Build ``{stem}_clean{ext}`` in ``output_dir``; never overwrite.
+
+    Creates the output directory if needed and adds a numeric suffix
+    (``_2``, ``_3``, …) on collision. Shared by single-file processing and the
+    batch queue (D12) so both name outputs identically.
+    """
+    output_dir = Path(settings["output_dir"]).expanduser()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    stem = Path(input_path).stem
+    candidate = output_dir / f"{stem}_clean{ext}"
+    if not os.path.exists(candidate):
+        return str(candidate)
+    n = 2
+    while True:
+        candidate = output_dir / f"{stem}_clean_{n}{ext}"
+        if not os.path.exists(candidate):
+            return str(candidate)
+        n += 1
 
 
 class _ManagePresetsDialog(QDialog):

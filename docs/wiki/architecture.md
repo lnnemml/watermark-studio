@@ -4,7 +4,7 @@
 
 ```
 UI (PySide6)  →  never does heavy work; signals/slots only
-  MainWindow / DropZone / PreviewCanvas+MaskCanvas / Timeline / JobQueuePanel / SettingsDialog
+  MainWindow (menu bar: File → Batch Process) / DropZone / PreviewCanvas+MaskCanvas / BatchDialog+BatchWorker / Timeline / SettingsDialog
         │
 Core (pure Python, no Qt imports — testable standalone)
   MediaProbe · MaskModel (undo stack) · CropPlanner · Compositor · PresetManager (mask presets) · JobRunner (QThread lives in ui-adjacent wrapper)

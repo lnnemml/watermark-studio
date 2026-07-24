@@ -117,3 +117,10 @@ Added `core/preset_manager.py`: save/load/delete mask presets as JSON+PNG in
 makes preset application undoable. UI: Save Preset (Ctrl+S), Load Preset (Ctrl+L),
 Manage Presets dialog. Tests: test_preset_manager.py (13 cases). Presets enable
 one-click repeat workflow for recurring watermark positions.
+
+## [2026-07-24] step | D12 batch queue
+Added batch processing: `ui/batch_dialog.py` (BatchDialog with file list, preset
+selector, per-item status table, progress bar, cancel), `ui/batch_worker.py`
+(BatchWorker QThread — sequential pipeline calls with per-item signals). Menu bar
+added (File → Batch Process, Ctrl+B). Extracted `build_output_path` for reuse.
+Combined with D11 presets, this unlocks: add files → pick preset → Process All.
