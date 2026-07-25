@@ -37,13 +37,17 @@ class BatchItem:
     """One planned unit of batch work.
 
     ``output_path`` is pre-computed by the dialog (before processing starts) so
-    the collision-avoidance naming is stable and visible up front. ``status`` is
-    advisory bookkeeping; the dialog table is the source of truth for the UI.
+    the collision-avoidance naming is stable and visible up front. ``mask`` is
+    the item's own preset mask at full media resolution — each item may use a
+    different preset, so the mask travels with the item rather than the worker.
+    ``status`` is advisory bookkeeping; the dialog table is the source of truth
+    for the UI.
     """
 
     path: str
     info: MediaInfo
     output_path: str
+    mask: np.ndarray
     status: str = "Pending"
 
 
@@ -61,13 +65,11 @@ class BatchWorker(QThread):
     def __init__(
         self,
         items: list[BatchItem],
-        mask: np.ndarray,
         settings: dict,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._items = items
-        self._mask = mask.copy()  # snapshot — the preset mask is shared/reused
         self._settings = settings
         self._cancel_event = threading.Event()
 
@@ -114,7 +116,7 @@ class BatchWorker(QThread):
 
         run_video_pipeline(
             item.path,
-            self._mask,
+            item.mask,
             item.output_path,
             ProPainterEngine(),
             propainter_path,
@@ -131,7 +133,7 @@ class BatchWorker(QThread):
         feather_px = self._settings.get("feather_px", 12)
         run_photo_pipeline(
             item.path,
-            self._mask,
+            item.mask,
             item.output_path,
             select_photo_engine(),
             feather_px,

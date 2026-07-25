@@ -1,14 +1,19 @@
-"""Batch queue dialog (D12): process many files with one preset mask.
+"""Batch queue dialog (D12): process many files, each with its own preset mask.
 
 Combined with D11's mask presets, this unlocks the primary workflow — add N
-files, pick a preset, Process All, walk away. The dialog owns the whole flow:
-file selection, resolution-keyed preset choice, sequential processing via
+files, Process All, walk away. The dialog owns the whole flow: file selection,
+per-row resolution-keyed preset choice, sequential processing via
 :class:`~ui.batch_worker.BatchWorker`, and a per-item status table.
 
+Each row has its own preset dropdown filtered to that file's resolution, so a
+single batch can mix resolutions (portrait + landscape) as long as each file
+has a matching preset. Presets are auto-assigned when files are added, so the
+common case (one resolution) needs zero manual work. Rows left on "(none)" are
+marked "No preset" and never sent to the worker — a mask only aligns to the
+frame it was painted for.
+
 Processing is strictly sequential (one pipeline at a time); the constraint lives
-in the worker, this module only drives it. Files whose resolution does not match
-the selected preset are marked Skipped and never sent to the worker — a mask
-only aligns to the frame it was painted for.
+in the worker, this module only drives it.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
@@ -25,7 +31,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
+    QInputDialog,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -48,21 +54,25 @@ _VRAM_WARN_MIB = 2560
 # Status column text. Processing/Error are formatted per-item at runtime.
 _STATUS_PENDING = "Pending"
 _STATUS_DONE = "Done ✓"
-_STATUS_SKIPPED = "Skipped (resolution mismatch)"
+_STATUS_NO_PRESET = "No preset"
 _STATUS_CANCELLED = "Cancelled"
 
 _COL_FILE = 0
 _COL_RES = 1
-_COL_STATUS = 2
+_COL_PRESET = 2
+_COL_STATUS = 3
+
+# Sentinel label for the "no preset assigned" combo entry (userData = None).
+_NONE_LABEL = "(none)"
 
 
 class BatchDialog(QDialog):
-    """File list + preset selector + sequential processing with per-item status."""
+    """File list + per-row preset combos + sequential processing with status."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Batch Process")
-        self.setMinimumSize(620, 460)
+        self.setMinimumSize(680, 460)
 
         # Row-aligned metadata; the table is the source of truth for status text.
         self._entries: list[dict] = []  # {"path": str, "info": MediaInfo}
@@ -76,7 +86,6 @@ class BatchDialog(QDialog):
         self._close_after_finish = False
 
         self._build_ui()
-        self._reload_presets()
         self._replan()
 
     # --- UI construction -------------------------------------------------
@@ -84,25 +93,26 @@ class BatchDialog(QDialog):
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
 
-        # Top row: file actions on the left, preset selector on the right.
+        # Top row: file actions. Presets are chosen per-row in the table.
         top = QHBoxLayout()
         self._add_btn = QPushButton("Add Files...")
         self._add_btn.clicked.connect(self._on_add_files)
         self._remove_btn = QPushButton("Remove")
         self._remove_btn.clicked.connect(self._on_remove)
+        self._apply_all_btn = QPushButton("Apply Preset to All...")
+        self._apply_all_btn.clicked.connect(self._on_apply_to_all)
         top.addWidget(self._add_btn)
         top.addWidget(self._remove_btn)
+        top.addWidget(self._apply_all_btn)
         top.addStretch(1)
-        top.addWidget(QLabel("Preset:"))
-        self._preset_combo = QComboBox()
-        self._preset_combo.setMinimumWidth(220)
-        self._preset_combo.currentIndexChanged.connect(self._on_preset_changed)
-        top.addWidget(self._preset_combo)
         layout.addLayout(top)
 
-        # File table.
-        self._table = QTableWidget(0, 3)
-        self._table.setHorizontalHeaderLabels(["File", "Resolution", "Status"])
+        # File table. Each row's Preset column holds a QComboBox (set in
+        # _add_row) filtered to that file's resolution.
+        self._table = QTableWidget(0, 4)
+        self._table.setHorizontalHeaderLabels(
+            ["File", "Resolution", "Preset", "Status"]
+        )
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
@@ -111,6 +121,9 @@ class BatchDialog(QDialog):
         header.setSectionResizeMode(_COL_FILE, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(
             _COL_RES, QHeaderView.ResizeMode.ResizeToContents
+        )
+        header.setSectionResizeMode(
+            _COL_PRESET, QHeaderView.ResizeMode.ResizeToContents
         )
         header.setSectionResizeMode(
             _COL_STATUS, QHeaderView.ResizeMode.ResizeToContents
@@ -145,24 +158,68 @@ class BatchDialog(QDialog):
         buttons.addWidget(self._close_btn)
         layout.addLayout(buttons)
 
-    # --- Preset selection ------------------------------------------------
+    # --- Preset selection (per row) --------------------------------------
 
-    def _reload_presets(self) -> None:
-        """Populate the combo from all presets (all resolutions)."""
-        self._preset_combo.blockSignals(True)
-        self._preset_combo.clear()
-        for preset in preset_manager.list_presets():
-            label = f"{preset['name']} ({preset['width']}×{preset['height']})"
-            self._preset_combo.addItem(label, preset)
-        self._preset_combo.blockSignals(False)
+    def _make_preset_combo(self, info: media_probe.MediaInfo) -> QComboBox:
+        """Build a preset combo filtered to ``info``'s resolution.
 
-    def _selected_preset(self) -> dict | None:
-        """Return the selected preset dict, or None if there are none."""
-        if self._preset_combo.count() == 0:
+        Index 0 is always ``"(none)"`` (userData ``None``); each matching preset
+        follows with its dict as userData. If any preset matches, the first is
+        auto-selected so the common case needs no manual choice.
+        """
+        combo = QComboBox()
+        combo.setMinimumWidth(200)
+        combo.addItem(_NONE_LABEL, None)
+        for preset in preset_manager.list_presets((info.width, info.height)):
+            combo.addItem(preset["name"], preset)
+        if combo.count() > 1:  # ≥1 match → auto-assign the first
+            combo.setCurrentIndex(1)
+        combo.currentIndexChanged.connect(self._replan)
+        return combo
+
+    def _preset_for_row(self, row: int) -> dict | None:
+        """Return the preset dict selected in ``row``'s combo, or None."""
+        combo = self._table.cellWidget(row, _COL_PRESET)
+        if combo is None:
             return None
-        return self._preset_combo.currentData()
+        return combo.currentData()
 
-    def _on_preset_changed(self, _index: int) -> None:
+    def _on_apply_to_all(self) -> None:
+        """Convenience: set every resolution-matching row to a chosen preset."""
+        if self._worker is not None:
+            return
+        presets = preset_manager.list_presets()
+        if not presets:
+            QMessageBox.information(
+                self,
+                "No presets",
+                "Save a mask preset first (Ctrl+S in the main window).",
+            )
+            return
+
+        labels = [
+            f"{p['name']} ({p['width']}×{p['height']})" for p in presets
+        ]
+        label, ok = QInputDialog.getItem(
+            self, "Apply Preset to All", "Preset:", labels, 0, False
+        )
+        if not ok or not label:
+            return
+        chosen = presets[labels.index(label)]
+        target = (chosen["width"], chosen["height"])
+
+        for row in range(self._table.rowCount()):
+            info = self._entries[row]["info"]
+            if (info.width, info.height) != target:
+                continue  # combo has no matching item; leave it untouched
+            combo = self._table.cellWidget(row, _COL_PRESET)
+            if combo is None:
+                continue
+            for i in range(combo.count()):
+                data = combo.itemData(i)
+                if data is not None and data["path"] == chosen["path"]:
+                    combo.setCurrentIndex(i)
+                    break
         self._replan()
 
     # --- File list -------------------------------------------------------
@@ -198,6 +255,7 @@ class BatchDialog(QDialog):
         self._table.setItem(
             row, _COL_RES, QTableWidgetItem(f"{info.width}×{info.height}")
         )
+        self._table.setCellWidget(row, _COL_PRESET, self._make_preset_combo(info))
         self._table.setItem(row, _COL_STATUS, QTableWidgetItem(_STATUS_PENDING))
         self._entries.append({"path": info.path, "info": info})
         self._paths.add(info.path)
@@ -214,20 +272,17 @@ class BatchDialog(QDialog):
             self._table.removeRow(row)
         self._replan()
 
-    # --- Planning (resolution matching) ----------------------------------
+    # --- Planning (per-row preset presence) ------------------------------
 
     def _replan(self) -> None:
-        """Re-mark every idle row as Pending or Skipped against the preset."""
+        """Re-mark every idle row Pending or No-preset from its combo."""
         if self._worker is not None:
             return
-        preset = self._selected_preset()
-        target = None if preset is None else (preset["width"], preset["height"])
-        for row, entry in enumerate(self._entries):
-            info = entry["info"]
-            if target is not None and (info.width, info.height) != target:
-                self._set_status(row, _STATUS_SKIPPED)
-            else:
+        for row in range(self._table.rowCount()):
+            if self._preset_for_row(row) is not None:
                 self._set_status(row, _STATUS_PENDING)
+            else:
+                self._set_status(row, _STATUS_NO_PRESET)
 
     def _set_status(self, row: int, text: str) -> None:
         item = self._table.item(row, _COL_STATUS)
@@ -239,55 +294,56 @@ class BatchDialog(QDialog):
     # --- Processing ------------------------------------------------------
 
     def _on_process_all(self) -> None:
-        preset = self._selected_preset()
-        if preset is None:
-            QMessageBox.information(
-                self,
-                "No presets",
-                "Save a mask preset first (Ctrl+S in the main window).",
-            )
-            return
-
-        target = (preset["width"], preset["height"])
-        pending_rows = [
+        processable_rows = [
             row
-            for row, entry in enumerate(self._entries)
-            if (entry["info"].width, entry["info"].height) == target
+            for row in range(self._table.rowCount())
+            if self._preset_for_row(row) is not None
         ]
-        if not pending_rows:
+        if not processable_rows:
             QMessageBox.information(
                 self,
-                "Nothing to process",
-                f"No files match the preset resolution "
-                f"({target[0]}×{target[1]}). Add matching files or pick "
-                "another preset.",
+                "No preset assigned",
+                "No files have a preset assigned. Assign a preset to at least "
+                "one file (or save a mask preset first with Ctrl+S in the main "
+                "window).",
             )
-            return
-
-        # Load the preset mask up front so a bad preset fails before any work.
-        try:
-            mask, _meta = preset_manager.load_preset(preset["path"])
-        except (FileNotFoundError, ValueError, OSError) as err:
-            QMessageBox.warning(self, "Could not load preset", str(err))
             return
 
         settings = config.load()
         has_video = any(
-            self._entries[row]["info"].media_type == "video" for row in pending_rows
+            self._entries[row]["info"].media_type == "video"
+            for row in processable_rows
         )
         if has_video and not self._video_preflight_ok(settings):
             return
 
-        # Pre-compute output paths and build the worker's item list.
+        # Pre-compute output paths and build the worker's item list. Preset
+        # masks are cached by path so a preset shared across rows is read once.
         from ui.main_window import build_output_path  # deferred: avoids cycle
 
+        mask_cache: dict[Path, np.ndarray] = {}
         items: list[BatchItem] = []
         self._worker_rows = []
-        for row in pending_rows:
+        for row in processable_rows:
+            preset = self._preset_for_row(row)
+            if preset["path"] not in mask_cache:
+                try:
+                    mask, _meta = preset_manager.load_preset(preset["path"])
+                except (FileNotFoundError, ValueError, OSError) as err:
+                    QMessageBox.warning(self, "Could not load preset", str(err))
+                    return
+                mask_cache[preset["path"]] = mask
             info = self._entries[row]["info"]
             ext = self._output_ext(info)
             output_path = build_output_path(info.path, settings, ext)
-            items.append(BatchItem(path=info.path, info=info, output_path=output_path))
+            items.append(
+                BatchItem(
+                    path=info.path,
+                    info=info,
+                    output_path=output_path,
+                    mask=mask_cache[preset["path"]],
+                )
+            )
             self._worker_rows.append(row)
             self._set_status(row, _STATUS_PENDING)
 
@@ -295,7 +351,7 @@ class BatchDialog(QDialog):
         self._completed = 0
         self._current_fraction = 0.0
 
-        worker = BatchWorker(items, mask, settings, parent=self)
+        worker = BatchWorker(items, settings, parent=self)
         worker.item_started.connect(self._on_item_started)
         worker.item_progress.connect(self._on_item_progress)
         worker.item_finished.connect(self._on_item_finished)
@@ -421,7 +477,11 @@ class BatchDialog(QDialog):
     def _set_processing(self, active: bool) -> None:
         self._add_btn.setEnabled(not active)
         self._remove_btn.setEnabled(not active)
-        self._preset_combo.setEnabled(not active)
+        self._apply_all_btn.setEnabled(not active)
+        for row in range(self._table.rowCount()):
+            combo = self._table.cellWidget(row, _COL_PRESET)
+            if combo is not None:
+                combo.setEnabled(not active)
         self._process_btn.setEnabled(not active)
         self._cancel_btn.setText("Cancel")
         self._cancel_btn.setEnabled(True)

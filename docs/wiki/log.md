@@ -124,3 +124,10 @@ selector, per-item status table, progress bar, cancel), `ui/batch_worker.py`
 (BatchWorker QThread — sequential pipeline calls with per-item signals). Menu bar
 added (File → Batch Process, Ctrl+B). Extracted `build_output_path` for reuse.
 Combined with D11 presets, this unlocks: add files → pick preset → Process All.
+
+## [2026-07-25] fix | D12 per-item preset assignment
+Replaced the global preset combo in BatchDialog with per-row preset combos
+(QComboBox per table row, filtered to each file's resolution). Each file can
+use a different preset, enabling mixed-resolution batches in a single run.
+Auto-assigns the first matching preset when files are added. BatchItem now
+carries its own mask; BatchWorker no longer takes a single shared mask.

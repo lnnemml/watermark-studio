@@ -56,9 +56,15 @@ def test_batch_item_defaults():
     from ui.batch_worker import BatchItem
 
     info = MediaInfo(path="/x/a.mp4", media_type="video", width=1080, height=1920)
-    item = BatchItem(path="/x/a.mp4", info=info, output_path="/out/a_clean.mp4")
+    item = BatchItem(
+        path="/x/a.mp4",
+        info=info,
+        output_path="/out/a_clean.mp4",
+        mask=np.zeros((100, 100), dtype=np.uint8),
+    )
     assert item.status == "Pending"
     assert item.info.media_type == "video"
+    assert item.mask.shape == (100, 100)
 
 
 # --- Qt smoke tests ---------------------------------------------------------
@@ -94,8 +100,43 @@ def test_batch_dialog_creates(qapp, empty_presets):
     dialog = BatchDialog()
     try:
         assert dialog._table.rowCount() == 0
-        assert dialog._preset_combo.count() == 0  # no presets yet
-        assert dialog._selected_preset() is None
+        assert dialog._table.columnCount() == 4  # File | Resolution | Preset | Status
+    finally:
+        dialog.deleteLater()
+
+
+def test_batch_dialog_auto_assign(qapp, empty_presets):
+    from core import preset_manager
+    from core.media_probe import MediaInfo
+    from ui.batch_dialog import _COL_PRESET, BatchDialog
+
+    # Save a 1080×1920 preset into the (monkeypatched) empty presets dir.
+    mask = np.zeros((1920, 1080), dtype=np.uint8)
+    mask[:10, :10] = 255
+    preset_manager.save_preset("Corner", mask, 1080, 1920)
+
+    dialog = BatchDialog()
+    try:
+        # Matching file → first preset auto-selected (index 1, past "(none)").
+        match = MediaInfo(
+            path="/x/clip.mp4", media_type="video", width=1080, height=1920
+        )
+        dialog._add_row(match)
+        combo = dialog._table.cellWidget(0, _COL_PRESET)
+        assert combo.count() == 2  # "(none)" + the matching preset
+        assert combo.currentIndex() == 1
+        assert combo.currentData()["name"] == "Corner"
+        assert dialog._preset_for_row(0) is not None
+
+        # Non-matching resolution → only "(none)", no preset assigned.
+        other = MediaInfo(
+            path="/x/wide.mp4", media_type="video", width=1920, height=1080
+        )
+        dialog._add_row(other)
+        combo2 = dialog._table.cellWidget(1, _COL_PRESET)
+        assert combo2.count() == 1
+        assert combo2.currentData() is None
+        assert dialog._preset_for_row(1) is None
     finally:
         dialog.deleteLater()
 
