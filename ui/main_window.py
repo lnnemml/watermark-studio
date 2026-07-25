@@ -13,15 +13,23 @@ demand (computed lazily, cached) for checking watermark alignment.
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 
 import cv2
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QDragEnterEvent,
+    QDropEvent,
+    QGuiApplication,
+)
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDockWidget,
+    QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -46,7 +54,7 @@ from core.frame_extractor import FrameExtractor
 from core.job_runner import check_ffmpeg, select_photo_engine
 from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
-from ui.drop_zone import DropZone
+from ui.drop_zone import _SUPPORTED_EXTENSIONS, DropZone
 from ui.job_worker import PhotoJobWorker, VideoJobWorker
 from ui.mask_canvas import (
     TOOL_ERASE,
@@ -66,6 +74,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Watermark Studio")
         self.setMinimumSize(900, 600)
+        # Accept drops on the whole window so a new file can be loaded even once
+        # the MaskCanvas page is showing (D14 — fixes single-file-per-session).
+        self.setAcceptDrops(True)
 
         self._current_info: MediaInfo | None = None
         self._first_frame = None  # base preview image (photo, or video frame 0)
@@ -156,15 +167,54 @@ class MainWindow(QMainWindow):
     # --- Menu bar --------------------------------------------------------
 
     def _build_menu_bar(self) -> None:
-        """File menu. Batch Process is always enabled (it uses presets, not the
-        canvas mask), so the user can open it without a file loaded."""
+        """File menu: Open · Batch Process · Settings · Quit.
+
+        Batch Process and Settings are always enabled (they don't need a loaded
+        file); Open works at any time to load or replace the current media.
+        """
         file_menu = self.menuBar().addMenu("&File")
+
+        self._open_action = QAction("&Open...", self)
+        self._open_action.setShortcut("Ctrl+O")
+        self._open_action.setToolTip("Open a video or photo file")
+        self._open_action.triggered.connect(self._on_open_file)
+        file_menu.addAction(self._open_action)
+        file_menu.addSeparator()
 
         self._batch_action = QAction("&Batch Process...", self)
         self._batch_action.setShortcut("Ctrl+B")
         self._batch_action.setToolTip("Process multiple files with a preset mask")
         self._batch_action.triggered.connect(self._on_batch_process)
         file_menu.addAction(self._batch_action)
+        file_menu.addSeparator()
+
+        self._settings_action = QAction("&Settings...", self)
+        self._settings_action.setToolTip("Edit paths, VRAM preset, and output naming")
+        self._settings_action.triggered.connect(self._on_settings)
+        file_menu.addAction(self._settings_action)
+        file_menu.addSeparator()
+
+        quit_action = QAction("&Quit", self)
+        quit_action.setShortcut("Ctrl+Q")
+        quit_action.triggered.connect(self.close)
+        file_menu.addAction(quit_action)
+
+    def _on_open_file(self) -> None:
+        """Prompt for a media file and load it (works at any time)."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open media file",
+            "",
+            "Media files (*.mp4 *.mov *.webm *.png *.jpg *.jpeg *.webp)",
+        )
+        if path:
+            self._on_file_dropped(os.path.abspath(path))
+
+    def _on_settings(self) -> None:
+        """Open the modal Settings dialog; changes take effect on next Process."""
+        from ui.settings_dialog import SettingsDialog  # deferred: avoids cycle
+
+        SettingsDialog(self).exec()
 
     def _on_batch_process(self) -> None:
         """Open the modeless batch dialog (reusing an existing one if open)."""
@@ -271,10 +321,52 @@ class MainWindow(QMainWindow):
             TOOL_ERASE: self._erase_action,
         }[mode]
 
+    # --- Drag & drop (window-wide, so it works over the canvas too) ------
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if self._first_supported_path(event) is not None:
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        path = self._first_supported_path(event)
+        if path is not None:
+            event.acceptProposedAction()
+            self._on_file_dropped(path)
+        else:
+            super().dropEvent(event)
+
+    @staticmethod
+    def _first_supported_path(event) -> str | None:  # noqa: ANN001 - Qt event
+        """Return the first dropped local file with a supported extension."""
+        mime = event.mimeData()
+        if not mime.hasUrls():
+            return None
+        for url in mime.urls():
+            if not url.isLocalFile():
+                continue
+            local = url.toLocalFile()
+            if os.path.splitext(local)[1].lower() in _SUPPORTED_EXTENSIONS:
+                return os.path.abspath(local)
+        return None
+
     # --- File handling ---------------------------------------------------
 
     def _on_file_dropped(self, path: str) -> None:
-        """Probe the file, build its first-frame preview, and show the canvas."""
+        """Probe the file, build its first-frame preview, and show the canvas.
+
+        Re-entrant: loading a second file resets the mask, mean-frame cache,
+        frame extractor, and Compare state (D14 — the app is no longer
+        single-file-per-session).
+        """
+        if self._worker is not None:
+            QMessageBox.information(
+                self,
+                "Processing in progress",
+                "Wait for the current job to finish before opening another file.",
+            )
+            return
         try:
             info = probe(path)
         except ValueError as err:
@@ -706,21 +798,34 @@ class MainWindow(QMainWindow):
 
 
 def build_output_path(input_path: str, settings: dict, ext: str) -> str:
-    """Build ``{stem}_clean{ext}`` in ``output_dir``; never overwrite.
+    """Build the output path in ``output_dir`` from a name template; never overwrite.
 
-    Creates the output directory if needed and adds a numeric suffix
-    (``_2``, ``_3``, …) on collision. Shared by single-file processing and the
-    batch queue (D12) so both name outputs identically.
+    The base name comes from ``output_template`` (default ``{stem}_clean``),
+    which supports ``{stem}`` (input filename without extension), ``{date}``
+    (YYYY-MM-DD), and ``{time}`` (HHMMSS). Creates the output directory if
+    needed and adds a numeric suffix (``_2``, ``_3``, …) on collision. Shared by
+    single-file processing and the batch queue (D12) so both name outputs
+    identically. An unknown template variable falls back to ``{stem}_clean``.
     """
     output_dir = Path(settings["output_dir"]).expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)
     stem = Path(input_path).stem
-    candidate = output_dir / f"{stem}_clean{ext}"
+    template = settings.get("output_template", "{stem}_clean")
+    now = datetime.now()
+    try:
+        name = template.format(
+            stem=stem,
+            date=now.strftime("%Y-%m-%d"),
+            time=now.strftime("%H%M%S"),
+        )
+    except (KeyError, IndexError, ValueError):
+        name = f"{stem}_clean"  # bad template → safe default
+    candidate = output_dir / f"{name}{ext}"
     if not os.path.exists(candidate):
         return str(candidate)
     n = 2
     while True:
-        candidate = output_dir / f"{stem}_clean_{n}{ext}"
+        candidate = output_dir / f"{name}_{n}{ext}"
         if not os.path.exists(candidate):
             return str(candidate)
         n += 1

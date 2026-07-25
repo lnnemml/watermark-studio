@@ -140,3 +140,11 @@ coverage at any point, debounced at 80ms. Interacts with Mean Frame toggle
 Compare dialog (`ui/compare_dialog.py` + `ui/compare_widget.py`): split-
 slider before/after view, enabled after processing. Video compare has its
 own timeline for frame-by-frame inspection. Tests: test_frame_extractor.py.
+
+## [2026-07-25] step | D14 polish
+Fixed single-file-per-session: File → Open (Ctrl+O) and drag-and-drop on the
+main window (not just the DropZone) now work at any time. Guard prevents
+loading during processing. Added SettingsDialog (ProPainter path, output dir,
+VRAM preset, feather px, output template). File menu: Open, Batch Process,
+Settings, Quit. Output naming uses a configurable template ({stem}_clean
+default, supports {date} and {time}).

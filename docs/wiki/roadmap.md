@@ -14,7 +14,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 - [x] **B6. ProPainterEngine** — subprocess wrapper, stdout progress parsing, cancel, VRAM presets, free-VRAM preflight check.
 - [x] **B7. JobRunner** — QThread worker with progress/log/finished/error signals, wired to UI progress bar + Cancel.
 - [x] **B8. End-to-end happy path** — drop video → mask → Process → clean file in output folder. **Milestone: daily-usable tool.**
-  *Known limitation: single-file-per-session (restart to process another). Addressed in D14.*
+  *Was single-file-per-session; fixed in D14 (File→Open + window-wide drag-and-drop).*
 
 ## Stage C — Photos
 - [x] **C9. OpenCVEngine** — instant CPU inpainting for stills (fallback path).
@@ -24,7 +24,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 - [x] **D11. Mask presets** — save/load/apply masks keyed to resolution ("Gemini sparkle 1080×1920"). One-click repeat workflow.
 - [x] **D12. Batch queue** — enqueue N files with a preset, sequential processing, per-item status.
 - [x] **D13. Before/after + timeline** — split-slider comparison of result; scrub source video to verify mask against motion.
-- [ ] **D14. Polish** — hotkeys everywhere, recent files, output name templates.
+- [x] **D14. Polish** — File→Open (Ctrl+O) + window-wide drag-and-drop re-open (fixes single-file-per-session), Settings dialog, output name templates.
 
 ## Stage E — Distribution
 - [ ] **E15. Packaging** — PyInstaller build, .desktop entry for Linux Mint, install README (incl. ProPainter setup).

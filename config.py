@@ -23,6 +23,7 @@ DEFAULTS: dict[str, Any] = {
     "presets_dir": "~/.config/watermark-studio/presets",
     "vram_preset": "4gb_safe",
     "feather_px": 12,
+    "output_template": "{stem}_clean",  # supports {stem}, {date}, {time}
 }
 
 # VRAM presets are a fixed lookup table (not user-editable). See
