@@ -131,3 +131,12 @@ Replaced the global preset combo in BatchDialog with per-row preset combos
 use a different preset, enabling mixed-resolution batches in a single run.
 Auto-assigns the first matching preset when files are added. BatchItem now
 carries its own mask; BatchWorker no longer takes a single shared mask.
+
+## [2026-07-25] step | D13 before/after + timeline
+Added `core/frame_extractor.py` for random-access video frame reading.
+Timeline slider below canvas (video only): scrub frames to verify mask
+coverage at any point, debounced at 80ms. Interacts with Mean Frame toggle
+(mean frame overrides scrub display; untoggling restores slider position).
+Compare dialog (`ui/compare_dialog.py` + `ui/compare_widget.py`): split-
+slider before/after view, enabled after processing. Video compare has its
+own timeline for frame-by-frame inspection. Tests: test_frame_extractor.py.

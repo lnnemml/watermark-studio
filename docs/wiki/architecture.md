@@ -4,10 +4,10 @@
 
 ```
 UI (PySide6)  →  never does heavy work; signals/slots only
-  MainWindow (menu bar: File → Batch Process) / DropZone / PreviewCanvas+MaskCanvas / BatchDialog+BatchWorker / Timeline / SettingsDialog
+  MainWindow (menu bar: File → Batch Process; timeline slider below canvas for video scrubbing) / DropZone / PreviewCanvas+MaskCanvas / BatchDialog+BatchWorker / CompareDialog+CompareWidget (before/after split slider) / SettingsDialog
         │
 Core (pure Python, no Qt imports — testable standalone)
-  MediaProbe · MaskModel (undo stack) · CropPlanner · Compositor · PresetManager (mask presets) · JobRunner (QThread lives in ui-adjacent wrapper)
+  MediaProbe · MaskModel (undo stack) · CropPlanner · Compositor · PresetManager (mask presets) · FrameExtractor (random-access video frames for scrub/compare) · JobRunner (QThread lives in ui-adjacent wrapper)
   engines/: base.py interface · ProPainterEngine (propainter.py) · LamaEngine (lama.py, direct torch.jit) · OpenCVInpaintEngine (opencv_inpaint.py)
 ```
 
@@ -36,6 +36,13 @@ Same shape as video minus ffmpeg, audio, and the frame loop (`core.job_runner.ru
 6. Write to output folder — original extension preserved, except jpg/jpeg → png (avoid a second lossy round-trip)
 
 torch is an optional dependency (not in `requirements.txt`); absent it, `LamaEngine.check_available()` returns False and auto-selection degrades to OpenCV. LaMa's weights download once to `~/.cache/watermark-studio/big-lama.pt` (MD5-verified) — loaded directly with `torch.jit.load`, no vendored model. Everything runs in one venv (PySide6, torch, opencv, ProPainter deps — L13).
+
+## QA tools (D13)
+
+Two verification aids wrap `FrameExtractor` (a single long-lived `cv2.VideoCapture`, no caching — seek is fast enough at an 80ms scrub debounce):
+
+- **Timeline scrub (pre-processing):** a slider below the canvas, shown for video only. Scrubbing swaps the canvas *background* via `MaskCanvas.set_preview()` (the mask model is never touched) so the user can confirm the mask covers the watermark across motion (catches L5 undermasking). The Mean Frame toggle and the timeline are two views of the same video; Mean Frame overrides the scrub display, and untoggling restores the frame at the current slider position (not frame 0).
+- **Before/after compare (post-processing):** `CompareDialog` (enabled after a successful job, Ctrl+D) shows source vs result in a split-slider `CompareWidget` with a draggable divider. For video it adds its own timeline backed by two independent `FrameExtractor`s (source + result), so lifecycle is decoupled from the main window's extractor.
 
 ## VRAM presets
 

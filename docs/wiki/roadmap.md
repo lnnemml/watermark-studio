@@ -23,7 +23,7 @@ Detailed rationale for each step: `raw/research/initial-plan.md` §8.
 ## Stage D — Production features
 - [x] **D11. Mask presets** — save/load/apply masks keyed to resolution ("Gemini sparkle 1080×1920"). One-click repeat workflow.
 - [x] **D12. Batch queue** — enqueue N files with a preset, sequential processing, per-item status.
-- [ ] **D13. Before/after + timeline** — split-slider comparison of result; scrub source video to verify mask against motion.
+- [x] **D13. Before/after + timeline** — split-slider comparison of result; scrub source video to verify mask against motion.
 - [ ] **D14. Polish** — hotkeys everywhere, recent files, output name templates.
 
 ## Stage E — Distribution

@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 
 import cv2
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -31,14 +32,17 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSlider,
     QStackedWidget,
     QVBoxLayout,
+    QWidget,
 )
 
 import config
 from core import preset_manager
 from core.engines.opencv_inpaint import OpenCVInpaintEngine
 from core.engines.propainter import ProPainterEngine, check_installation, check_vram
+from core.frame_extractor import FrameExtractor
 from core.job_runner import check_ffmpeg, select_photo_engine
 from core.mean_frame import compute_mean_frame
 from core.media_probe import MediaInfo, probe
@@ -67,6 +71,11 @@ class MainWindow(QMainWindow):
         self._first_frame = None  # base preview image (photo, or video frame 0)
         self._mean_frame = None  # lazy per-video cache for the mean-frame toggle
 
+        # D13: random-access reader for timeline scrubbing (video only) and the
+        # last result path for the Compare action.
+        self._frame_extractor: FrameExtractor | None = None
+        self._last_result_path: str | None = None
+
         self._drop_zone = DropZone()
         self._drop_zone.file_dropped.connect(self._on_file_dropped)
 
@@ -81,7 +90,32 @@ class MainWindow(QMainWindow):
         self._stack = QStackedWidget()
         self._stack.addWidget(self._drop_zone)  # index 0
         self._stack.addWidget(self._mask_canvas)  # index 1
-        self.setCentralWidget(self._stack)
+
+        # Central widget: canvas stack above a timeline row (video scrubbing).
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.addWidget(self._stack, stretch=1)
+
+        self._timeline_widget = QWidget()
+        tl_layout = QHBoxLayout(self._timeline_widget)
+        tl_layout.setContentsMargins(8, 2, 8, 2)
+        self._timeline_slider = QSlider(Qt.Orientation.Horizontal)
+        self._timeline_slider.valueChanged.connect(self._on_timeline_changed)
+        self._timeline_label = QLabel("Frame 0 / 0")
+        tl_layout.addWidget(self._timeline_slider, stretch=1)
+        tl_layout.addWidget(self._timeline_label)
+        self._timeline_widget.hide()  # shown for video only
+        central_layout.addWidget(self._timeline_widget)
+
+        self.setCentralWidget(central)
+
+        # Debounced scrub: dragging the slider only decodes a frame once motion
+        # settles, so long videos stay responsive.
+        self._scrub_timer = QTimer(self)
+        self._scrub_timer.setSingleShot(True)
+        self._scrub_timer.setInterval(80)
+        self._scrub_timer.timeout.connect(self._on_scrub_timeout)
 
         self._worker: VideoJobWorker | PhotoJobWorker | None = None
         self._media_noun = "video"  # updated per job for success/error messages
@@ -210,6 +244,15 @@ class MainWindow(QMainWindow):
         self._process_action.setEnabled(False)  # needs media + mask
         toolbar.addAction(self._process_action)
 
+        toolbar.addSeparator()
+
+        self._compare_action = QAction("Compare", self)
+        self._compare_action.setShortcut("Ctrl+D")
+        self._compare_action.setToolTip("Compare source and result side by side")
+        self._compare_action.triggered.connect(self._on_compare)
+        self._compare_action.setEnabled(False)  # enabled after processing
+        toolbar.addAction(self._compare_action)
+
         toolbar.setEnabled(False)  # nothing to control until a file loads
 
     def _add_tool_action(self, label: str, shortcut: str, mode: str) -> QAction:
@@ -259,6 +302,30 @@ class MainWindow(QMainWindow):
         self._mean_frame_action.blockSignals(False)
         self._mean_frame_action.setEnabled(is_video)
 
+        # Timeline scrubbing (video only): open a random-access reader and size
+        # the slider to the frame count. Photos get no timeline.
+        if self._frame_extractor is not None:
+            self._frame_extractor.close()
+            self._frame_extractor = None
+        if is_video:
+            try:
+                self._frame_extractor = FrameExtractor(info.path)
+            except ValueError:
+                self._frame_extractor = None
+            total = info.frame_count or 1
+            self._timeline_slider.blockSignals(True)
+            self._timeline_slider.setRange(0, max(0, total - 1))
+            self._timeline_slider.setValue(0)
+            self._timeline_slider.blockSignals(False)
+            self._timeline_label.setText(f"Frame 0 / {info.frame_count or 0}")
+            self._timeline_widget.setVisible(self._frame_extractor is not None)
+        else:
+            self._timeline_widget.hide()
+
+        # A fresh file has no result yet — reset the Compare action.
+        self._last_result_path = None
+        self._compare_action.setEnabled(False)
+
         self._mask_canvas.set_media(image)  # resets the tool to Navigate
         self._toolbar.setEnabled(True)
         self._process_action.setEnabled(True)
@@ -266,8 +333,13 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def _on_mean_frame_toggled(self, checked: bool) -> None:
-        """Swap the canvas background to the mean frame (or back), keeping the mask."""
-        if self._current_info is None:
+        """Swap the canvas background to the mean frame (or back), keeping the mask.
+
+        The mean frame and the timeline are two views of the same video; the
+        toggle only picks which is shown. Untoggling restores the frame at the
+        current slider position (not frame 0), so the scrub location persists.
+        """
+        if self._current_info is None or self._current_info.media_type != "video":
             return
         if checked:
             if self._mean_frame is None:
@@ -281,8 +353,33 @@ class MainWindow(QMainWindow):
                 finally:
                     QGuiApplication.restoreOverrideCursor()
             self._mask_canvas.set_preview(self._mean_frame)
+        elif self._frame_extractor is not None:
+            frame = self._frame_extractor.get_frame(self._timeline_slider.value())
+            self._mask_canvas.set_preview(frame)
         elif self._first_frame is not None:
             self._mask_canvas.set_preview(self._first_frame)
+
+    # --- Timeline scrubbing (D13) ----------------------------------------
+
+    def _on_timeline_changed(self, value: int) -> None:
+        """Update the frame label and (unless Mean Frame is on) debounce a scrub."""
+        info = self._current_info
+        total = info.frame_count if info is not None else 0
+        fps = info.fps if info is not None else None
+        seconds = value / fps if fps and fps > 0 else 0.0
+        self._timeline_label.setText(
+            f"Frame {value} / {total or 0}  ·  {seconds:.1f}s"
+        )
+        # Mean Frame overrides the scrub display — only update the label then.
+        if not self._mean_frame_action.isChecked():
+            self._scrub_timer.start()
+
+    def _on_scrub_timeout(self) -> None:
+        """Show the frame at the current slider position (mask untouched)."""
+        if self._frame_extractor is None:
+            return
+        frame = self._frame_extractor.get_frame(self._timeline_slider.value())
+        self._mask_canvas.set_preview(frame)
 
     def _on_tool_changed(self, mode: str) -> None:
         """Keep the toolbar in sync with keyboard-driven tool switches."""
@@ -513,11 +610,27 @@ class MainWindow(QMainWindow):
 
     def _on_finished_ok(self, output_path: str) -> None:
         self._set_processing(False)
+        self._last_result_path = output_path
+        self._compare_action.setEnabled(True)
         QMessageBox.information(
             self,
             "Processing complete",
             f"Clean {self._media_noun} saved to:\n{output_path}",
         )
+
+    def _on_compare(self) -> None:
+        """Open the before/after comparison for the current source + result."""
+        if self._current_info is None or self._last_result_path is None:
+            return
+        from ui.compare_dialog import CompareDialog  # deferred: avoids cycle
+
+        dlg = CompareDialog(
+            source_path=self._current_info.path,
+            result_path=self._last_result_path,
+            media_type=self._current_info.media_type,
+            parent=self,
+        )
+        dlg.exec()
 
     def _on_finished_error(self, message: str) -> None:
         self._set_processing(False)
@@ -528,6 +641,13 @@ class MainWindow(QMainWindow):
             self._worker.cancel()
             self._cancel_btn.setEnabled(False)
             self._cancel_btn.setText("Cancelling...")
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001 - Qt event type
+        """Release the scrubbing frame reader on window close."""
+        if self._frame_extractor is not None:
+            self._frame_extractor.close()
+            self._frame_extractor = None
+        super().closeEvent(event)
 
     def _set_processing(self, active: bool) -> None:
         """Toggle the window between idle and processing states."""
