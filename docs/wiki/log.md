@@ -148,3 +148,12 @@ loading during processing. Added SettingsDialog (ProPainter path, output dir,
 VRAM preset, feather px, output template). File menu: Open, Batch Process,
 Settings, Quit. Output naming uses a configurable template ({stem}_clean
 default, supports {date} and {time}).
+
+## [2026-07-25] decision | plan stages F–H, gate assisted masking
+Recorded Stage F (F16 Document model → F17 tabs + app-level job queue → F18 in-tab result
+view), Stage G (G19 ProPainter mask-input spike → G20 segment core → G21 segment UI) and
+Stage H (H22 quality modes, clamped by VRAM preset). Object tracking, SAM click-to-select and
+automatic overlay detection moved to Future ideas behind a dogfooding gate — research risk,
+and their value depends on unmeasured real-workload data. E15 packaging deliberately deferred.
+SaaS recorded as a separate repo importing core/, positioned as AI object removal.
+See roadmap.md (incl. new Pace note).

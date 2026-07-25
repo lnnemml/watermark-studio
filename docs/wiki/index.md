@@ -3,7 +3,7 @@
 Catalog of all wiki pages. Update this file whenever a page is added or significantly changed.
 
 ## Core pages
-- [roadmap.md](roadmap.md) — 15 atomic implementation steps across stages A–E, with status checkboxes, plus future ideas. The single source of "what's next".
+- [roadmap.md](roadmap.md) — 22 atomic implementation steps across stages A–H, with status checkboxes, plus a Future ideas section carrying the gated assisted-masking cluster and the SaaS direction. The single source of "what's next".
 - [architecture.md](architecture.md) — system layers, module map, data flow for video and photo pipelines, VRAM presets.
 - [learnings.md](learnings.md) — accumulated non-obvious lessons from CLI prototyping; read before touching the core pipeline.
 - [conventions.md](conventions.md) — code style, commit format, testing approach, session workflow.
